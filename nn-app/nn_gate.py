@@ -1,5 +1,5 @@
 """ Optimized gate, only supports 2d V6 MLP weights.
-Benchmark: 125 Hz: 85.6 -> ~38 us/frame; 1000 Hz: 198.5 -> ~61 us/frame.
+Benchmark: 125 Hz: ~22 us/frame; 1000 Hz: ~23 us/frame (O(1) net_spd).
 """
 
 import json
@@ -62,7 +62,7 @@ class NNGateCorrector:
             return None
 
     def correct(self, lx, ly, now):
-        tanh, exp, hypot, sqrt = math.tanh, math.exp, math.hypot, math.sqrt
+        tanh, exp, hypot = math.tanh, math.exp, math.hypot
         nx = (lx - self.center_x) / self.radius_x
         ny = (ly - self.center_y) / self.radius_y
         r = hypot(nx, ny)
@@ -104,23 +104,11 @@ class NNGateCorrector:
                     span = 0.03
                 sr = hypot(mx, my)
                 tx, ty = (-my / sr, mx / sr) if sr > 0.05 else (-1.0, 0.0)
-                d2 = dxm = dym = dtm = 0.0
-                for _, px, py in ph:
-                    dx, dy = px - x0, py - y0
-                    q = dx * dx + dy * dy
-                    if q > d2:
-                        d2 = q
-                    a = abs(dx)
-                    if a > dxm:
-                        dxm = a
-                    a = abs(dy)
-                    if a > dym:
-                        dym = a
-                    a = abs(dx * tx + dy * ty)
-                    if a > dtm:
-                        dtm = a
-                v = sqrt(d2) / span
-                vt, vx, vy = dtm / span, dxm / span, dym / span
+                dx, dy = mx - x0, my - y0
+                inv_span = 1.0 / span
+                v = hypot(dx, dy) * inv_span
+                vt = abs(dx * tx + dy * ty) * inv_span
+                vx, vy = abs(dx) * inv_span, abs(dy) * inv_span
                 if dt > 0.0:
                     rv = (r - self._pr) / d
                     a = 1.0 - exp(-d / 0.05)

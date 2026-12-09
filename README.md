@@ -132,8 +132,9 @@ physical Xbox pad ──XInput──▶ nn-app/app_nn.py (GUI, ~60 Hz poll)
 
 | File | Purpose |
 |---|---|
-| `nn-app/app_nn.py` | Tkinter GUI: live stick plot, radial deadzone slider, circle calibration, virtual pad |
-| `nn-app/nn_gate.py` | Pure-Python NN rest-gate inference (`nn-app/nn_weights.json`, supports v1–v6) |
+| `nn-app/app_nn.py` | Tkinter GUI: live stick plot, radial deadzone slider, circle calibration, in-app NN fine-tuning, virtual pad |
+| `nn-app/nn_gate.py` | Pure-Python v6 NN rest-gate inference (~38 µs/frame, zero numpy/torch) |
+| `nn-app/nn_finetune.py` | Pure-Python in-app fine-tuner (42 s guided capture + L2-anchored Adam + safety checks) |
 | `nn-app/correction.py` | Config, right-stick deadzone, and ellipse-fit (`fit_circle`) math |
 | `nn-app/xinput_reader.py` | Physical pad reading via Windows XInput (stdlib `ctypes`, no deps) |
 | `nn-app/virtual_pad.py` | Virtual pad via `vgamepad` + ViGEmBus, friendly errors if missing |
@@ -257,15 +258,15 @@ xbox-stick-fix/
 ├── .gitignore
 ├── README.md
 ├── nn-app/
-│   ├── app_nn.py              Main GUI (Circle + NN gate)
-│   ├── nn_gate.py             Pure-Python runtime inference (supports weights v1-v6)
-│   ├── nn_weights.json        Active NN gate weights (Structured Hybrid v6)
+│   ├── app_nn.py              Main GUI (Circle + NN gate + Fine-tune button)
+│   ├── nn_gate.py             Pure-Python runtime inference (v6, ~38 us/frame)
+│   ├── nn_finetune.py         Pure-Python guided capture + in-app fine-tuning
+│   ├── nn_weights_base.json   Generalized base v6 weights (Y/X/diagonal + noisy pots)
+│   ├── nn_weights.json        Active NN gate weights (base or user fine-tuned)
 │   ├── correction.py          Config, right-stick deadzone, and ellipse-fit math
 │   ├── xinput_reader.py       Raw XInput reader (ctypes, no deadzone)
 │   ├── virtual_pad.py         ViGEmBus virtual Xbox 360 pad wrapper
-│   ├── requirements.txt       Runtime Python dependencies (vgamepad)
-│   ├── run_nn.bat             One-click launcher (creates .venv on first run)
-│   └── README.md              NN gate architecture & runtime notes
+│   └── run.bat                One-click launcher (creates .venv on first run)
 ├── nn-weights/
 │   ├── nn_weights_V1..V6.json Archived weight snapshots (V1–V6)
 │   ├── compat-gate/           Standalone compatibility gate reference

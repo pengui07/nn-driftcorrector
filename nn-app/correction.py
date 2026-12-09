@@ -56,6 +56,13 @@ class StickConfig:
     circle_radius_x: float = 1.0
     circle_radius_y: float = 1.0
     circle_deadzone: float = 0.10
+    left_nn_enabled: bool = True
+    right_nn_enabled: bool = True
+    right_circle_center_x: float = 0.0
+    right_circle_center_y: float = 0.0
+    right_circle_radius_x: float = 1.0
+    right_circle_radius_y: float = 1.0
+    right_circle_deadzone: float = 0.08
 
     def to_dict(self):
         return {"left_x": self.left_x.to_dict(), "left_y": self.left_y.to_dict(),
@@ -67,7 +74,14 @@ class StickConfig:
                 "circle_center_y": self.circle_center_y,
                 "circle_radius_x": self.circle_radius_x,
                 "circle_radius_y": self.circle_radius_y,
-                "circle_deadzone": self.circle_deadzone}
+                "circle_deadzone": self.circle_deadzone,
+                "left_nn_enabled": self.left_nn_enabled,
+                "right_nn_enabled": self.right_nn_enabled,
+                "right_circle_center_x": self.right_circle_center_x,
+                "right_circle_center_y": self.right_circle_center_y,
+                "right_circle_radius_x": self.right_circle_radius_x,
+                "right_circle_radius_y": self.right_circle_radius_y,
+                "right_circle_deadzone": self.right_circle_deadzone}
 
     @classmethod
     def from_dict(cls, d):
@@ -84,7 +98,14 @@ class StickConfig:
             circle_center_y=float(d.get("circle_center_y", 0.0)),
             circle_radius_x=float(d.get("circle_radius_x", 1.0)),
             circle_radius_y=float(d.get("circle_radius_y", 1.0)),
-            circle_deadzone=float(d.get("circle_deadzone", 0.10)))
+            circle_deadzone=float(d.get("circle_deadzone", 0.10)),
+            left_nn_enabled=bool(d.get("left_nn_enabled", True)),
+            right_nn_enabled=bool(d.get("right_nn_enabled", True)),
+            right_circle_center_x=float(d.get("right_circle_center_x", 0.0)),
+            right_circle_center_y=float(d.get("right_circle_center_y", 0.0)),
+            right_circle_radius_x=float(d.get("right_circle_radius_x", 1.0)),
+            right_circle_radius_y=float(d.get("right_circle_radius_y", 1.0)),
+            right_circle_deadzone=float(d.get("right_circle_deadzone", 0.08)))
 
 
 @dataclass(slots=True)
