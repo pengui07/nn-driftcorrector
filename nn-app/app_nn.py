@@ -1,3 +1,4 @@
+import atexit
 import ctypes
 import json
 import math
@@ -17,7 +18,7 @@ _APP_DIR = str(Path(__file__).resolve().parent)
 if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 
-from correction import StickConfig, fit_circle
+import hidhide
 from nn_finetune import (
     FINETUNE_PHASES,
     TOTAL_CAPTURE_SECS,
@@ -42,21 +43,67 @@ _STICK_WEIGHTS = {"left": WEIGHTS_PATH, "right": RIGHT_WEIGHTS_PATH}
 _STICK_AXES = {"left": ("lx", "ly"), "right": ("rx", "ry")}
 
 
+def _default_stick(dz):
+    return {"cx": 0.0, "cy": 0.0, "rx": 1.0, "ry": 1.0, "dz": dz, "nn": True}
+
+
 def load_config():
+    cfg = {
+        "left": _default_stick(0.10),
+        "right": _default_stick(0.08),
+        "hidhide_auto": True,
+    }
     try:
-        cfg = StickConfig.from_dict(json.loads(CONFIG_PATH.read_text()))
+        d = json.loads(CONFIG_PATH.read_text())
+        if isinstance(d.get("left"), dict):
+            cfg["left"].update(d["left"])
+        elif "circle_deadzone" in d:
+            cfg["left"].update({
+                "cx": float(d.get("circle_center_x", 0.0)),
+                "cy": float(d.get("circle_center_y", 0.0)),
+                "rx": float(d.get("circle_radius_x", 1.0)),
+                "ry": float(d.get("circle_radius_y", 1.0)),
+                "dz": float(d.get("circle_deadzone", 0.10)),
+                "nn": bool(d.get("left_nn_enabled", True)),
+            })
+        if isinstance(d.get("right"), dict):
+            cfg["right"].update(d["right"])
+        elif "right_circle_deadzone" in d:
+            cfg["right"].update({
+                "cx": float(d.get("right_circle_center_x", 0.0)),
+                "cy": float(d.get("right_circle_center_y", 0.0)),
+                "rx": float(d.get("right_circle_radius_x", 1.0)),
+                "ry": float(d.get("right_circle_radius_y", 1.0)),
+                "dz": float(d.get("right_circle_deadzone", 0.08)),
+                "nn": bool(d.get("right_nn_enabled", True)),
+            })
+        cfg["hidhide_auto"] = bool(d.get("hidhide_auto", True))
     except Exception:
-        cfg = StickConfig()
-    cfg.mode = "circle_nn"
+        pass
     return cfg
 
 
 def save_config(cfg):
     try:
-        cfg.mode = "circle_nn"
-        CONFIG_PATH.write_text(json.dumps(cfg.to_dict(), indent=2))
+        CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
     except Exception:
         pass
+
+
+def fit_circle(samples):
+    xs = sorted(max(-1.0, min(1.0, float(x))) for x, _ in samples)
+    ys = sorted(max(-1.0, min(1.0, float(y))) for _, y in samples)
+    n = len(xs)
+    if n < 10:
+        return {"center_x": 0.0, "center_y": 0.0, "radius_x": 1.0, "radius_y": 1.0, "count": n}
+    lo, hi = round(0.005 * (n - 1)), round(0.995 * (n - 1))
+    return {
+        "center_x": max(-0.7, min(0.7, (xs[lo] + xs[hi]) / 2.0)),
+        "center_y": max(-0.7, min(0.7, (ys[lo] + ys[hi]) / 2.0)),
+        "radius_x": max(0.30, min(1.05, (xs[hi] - xs[lo]) / 2.0)),
+        "radius_y": max(0.30, min(1.05, (ys[hi] - ys[lo]) / 2.0)),
+        "count": n,
+    }
 
 
 class App(tk.Tk):
@@ -104,6 +151,11 @@ class App(tk.Tk):
         self._virtual_seen = False
         self.virtual = None
         self.running = False
+        self._hidhide_avail = hidhide.available()
+        self._hidhide_active = False
+        if self._hidhide_avail and self.cfg["hidhide_auto"] and hidhide.is_admin():
+            hidhide.set_cloak(False)
+        atexit.register(self._cleanup_hidhide)
         self.last_raw = None
         self.last_corrected = None
         self._t_raw = {"left": None, "right": None}
@@ -115,30 +167,17 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ stick cfg
     def _stick_fit(self, stick):
-        cfg = self.cfg
-        if stick == "left":
-            return (cfg.circle_center_x, cfg.circle_center_y,
-                    max(0.05, cfg.circle_radius_x), max(0.05, cfg.circle_radius_y),
-                    cfg.circle_deadzone)
-        return (cfg.right_circle_center_x, cfg.right_circle_center_y,
-                max(0.05, cfg.right_circle_radius_x), max(0.05, cfg.right_circle_radius_y),
-                cfg.right_circle_deadzone)
+        s = self.cfg[stick]
+        return (s["cx"], s["cy"], max(0.05, s["rx"]), max(0.05, s["ry"]), s["dz"])
 
     def _stick_nn_enabled(self, stick):
-        return self.cfg.left_nn_enabled if stick == "left" else self.cfg.right_nn_enabled
+        return bool(self.cfg[stick]["nn"])
 
     def _set_stick_fit(self, stick, cx, cy, rx, ry, dz=None):
-        cfg = self.cfg
-        if stick == "left":
-            cfg.circle_center_x, cfg.circle_center_y = cx, cy
-            cfg.circle_radius_x, cfg.circle_radius_y = rx, ry
-            if dz is not None:
-                cfg.circle_deadzone = dz
-        else:
-            cfg.right_circle_center_x, cfg.right_circle_center_y = cx, cy
-            cfg.right_circle_radius_x, cfg.right_circle_radius_y = rx, ry
-            if dz is not None:
-                cfg.right_circle_deadzone = dz
+        s = self.cfg[stick]
+        s["cx"], s["cy"], s["rx"], s["ry"] = cx, cy, rx, ry
+        if dz is not None:
+            s["dz"] = dz
 
     def _load_gate(self, stick):
         cx, cy, rx, ry, dz = self._stick_fit(stick)
@@ -206,11 +245,17 @@ class App(tk.Tk):
         ttk.Radiobutton(sel, text="Right stick", variable=self.v_stick, value="right",
                         command=self._on_stick_selected).pack(side="left")
 
-        self.v_nn_on = tk.BooleanVar(value=self.cfg.left_nn_enabled)
+        self.v_nn_on = tk.BooleanVar(value=self.cfg["left"]["nn"])
         ttk.Checkbutton(right, text="NN gate enabled", variable=self.v_nn_on,
-                        command=self._on_nn_toggled).pack(anchor="w", pady=(0, 8))
+                        command=self._on_nn_toggled).pack(anchor="w", pady=(0, 4))
 
-        self.v_circle_dz = tk.DoubleVar(value=self.cfg.circle_deadzone)
+        self.v_hidhide = tk.BooleanVar(value=self.cfg["hidhide_auto"])
+        if self._hidhide_avail:
+            ttk.Checkbutton(right, text="HidHide only while running",
+                            variable=self.v_hidhide,
+                            command=self._on_hidhide_toggled).pack(anchor="w", pady=(0, 8))
+
+        self.v_circle_dz = tk.DoubleVar(value=self.cfg["left"]["dz"])
         ttk.Label(right, text="Circle radial deadzone").pack(anchor="w")
         ttk.Scale(right, from_=0.0, to=0.30, variable=self.v_circle_dz,
                   command=lambda _v: self._on_slider_changed()).pack(fill="x", pady=(4, 0))
@@ -242,6 +287,22 @@ class App(tk.Tk):
         self._config_from_vars(save=True)
         self._t_vals = None
 
+    def _on_hidhide_toggled(self):
+        self.cfg["hidhide_auto"] = bool(self.v_hidhide.get())
+        save_config(self.cfg)
+        if self.running and self._hidhide_avail:
+            if self.cfg["hidhide_auto"] and not self._hidhide_active:
+                ok, _ = hidhide.set_cloak(True, register_exe=sys.executable)
+                self._hidhide_active = ok
+            elif not self.cfg["hidhide_auto"] and self._hidhide_active:
+                hidhide.set_cloak(False)
+                self._hidhide_active = False
+
+    def _cleanup_hidhide(self):
+        if self._hidhide_active:
+            self._hidhide_active = False
+            hidhide.set_cloak(False)
+
     def _sync_gates(self):
         for stick in ("left", "right"):
             g = self.gates[stick]
@@ -253,15 +314,9 @@ class App(tk.Tk):
 
     def _config_from_vars(self, save=True):
         if hasattr(self, "v_circle_dz"):
-            stick = self.v_stick.get()
-            dz = round(self.v_circle_dz.get(), 3)
-            nn_on = bool(self.v_nn_on.get())
-            if stick == "left":
-                self.cfg.circle_deadzone = dz
-                self.cfg.left_nn_enabled = nn_on
-            else:
-                self.cfg.right_circle_deadzone = dz
-                self.cfg.right_nn_enabled = nn_on
+            s = self.cfg[self.v_stick.get()]
+            s["dz"] = round(self.v_circle_dz.get(), 3)
+            s["nn"] = bool(self.v_nn_on.get())
             self._sync_gates()
         if save:
             save_config(self.cfg)
@@ -274,11 +329,7 @@ class App(tk.Tk):
         default_dz = 0.10 if stick == "left" else 0.08
         self.v_circle_dz.set(default_dz)
         self.v_nn_on.set(True)
-        self._set_stick_fit(stick, 0.0, 0.0, 1.0, 1.0, default_dz)
-        if stick == "left":
-            self.cfg.left_nn_enabled = True
-        else:
-            self.cfg.right_nn_enabled = True
+        self.cfg[stick] = _default_stick(default_dz)
         w_path = _STICK_WEIGHTS[stick]
         if self._weights_tuned[stick] and BASE_WEIGHTS_PATH.exists():
             try:
@@ -317,7 +368,7 @@ class App(tk.Tk):
         if len(self.circle_samples) < 200:
             return
         fit = fit_circle(self.circle_samples)
-        self._set_stick_fit(stick, fit.center_x, fit.center_y, fit.radius_x, fit.radius_y)
+        self._set_stick_fit(stick, fit["center_x"], fit["center_y"], fit["radius_x"], fit["radius_y"])
         self._sync_gates()
         save_config(self.cfg)
         xs, ys = zip(*self.circle_samples)
@@ -325,7 +376,7 @@ class App(tk.Tk):
             CIRCLE_LOG_PATH.write_text(json.dumps({
                 "when": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "stick": stick,
-                "fit": fit.to_dict(),
+                "fit": fit,
                 "x_range": [round(min(xs), 3), round(max(xs), 3)],
                 "y_range": [round(min(ys), 3), round(max(ys), 3)],
             }, indent=2))
@@ -382,9 +433,13 @@ class App(tk.Tk):
             return
         before = {i for i in range(4) if self.reader.get_state(i) is not None} \
             if self.reader is not None else set()
+        if self._hidhide_avail and self.cfg["hidhide_auto"]:
+            ok, _ = hidhide.set_cloak(True, register_exe=sys.executable)
+            self._hidhide_active = ok
         try:
             self.virtual = VirtualPad()
         except VirtualPadError as e:
+            self._cleanup_hidhide()
             messagebox.showerror("Virtual pad unavailable", str(e))
             return
         self.running = True
@@ -412,6 +467,7 @@ class App(tk.Tk):
         if self.virtual is not None:
             self.virtual.close()
             self.virtual = None
+        self._cleanup_hidhide()
         self.virtual_index = None
         self._virtual_seen = False
         self.running = False
@@ -579,6 +635,7 @@ class App(tk.Tk):
         self._config_from_vars(save=True)
         if self.virtual is not None:
             self.virtual.close()
+        self._cleanup_hidhide()
         self.destroy()
 
 
