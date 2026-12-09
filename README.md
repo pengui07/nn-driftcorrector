@@ -122,8 +122,8 @@ isn't forwarded — use the physical pad / keyboard for that.)
 
 ```
 physical Xbox pad ──XInput──▶ nn-app/app_nn.py (GUI, ~60 Hz poll)
-                                   │  nn-app/correction.py + nn-app/nn_gate.py:
-                                   │  adaptive, circle, or circle + NN gate
+                                   │  nn-app/nn_gate.py + nn-app/nn_weights.json
+                                   │  (ellipse fit + Structured Hybrid v6 NN gate)
                                    ▼
                      nn-app/virtual_pad.py ──ViGEmBus──▶ virtual Xbox 360 pad
                                    ▲                        │
@@ -132,9 +132,9 @@ physical Xbox pad ──XInput──▶ nn-app/app_nn.py (GUI, ~60 Hz poll)
 
 | File | Purpose |
 |---|---|
-| `nn-app/app_nn.py` | Tkinter GUI: live stick plot, sliders, calibrate, Adaptive / Circle / Circle + NN gate |
+| `nn-app/app_nn.py` | Tkinter GUI: live stick plot, radial deadzone slider, circle calibration, virtual pad |
 | `nn-app/nn_gate.py` | Pure-Python NN rest-gate inference (`nn-app/nn_weights.json`, supports v1–v6) |
-| `nn-app/correction.py` | Pure correction math + sampling suggestions (unit-tested) |
+| `nn-app/correction.py` | Config, right-stick deadzone, and ellipse-fit (`fit_circle`) math |
 | `nn-app/xinput_reader.py` | Physical pad reading via Windows XInput (stdlib `ctypes`, no deps) |
 | `nn-app/virtual_pad.py` | Virtual pad via `vgamepad` + ViGEmBus, friendly errors if missing |
 | `nn-weights/tools/nn_capture_app.py` | 19-phase v3 dataset capture GUI (5-run composite) |
@@ -257,10 +257,10 @@ xbox-stick-fix/
 ├── .gitignore
 ├── README.md
 ├── nn-app/
-│   ├── app_nn.py              Main GUI (Adaptive, Circle, and Circle + NN gate modes)
+│   ├── app_nn.py              Main GUI (Circle + NN gate)
 │   ├── nn_gate.py             Pure-Python runtime inference (supports weights v1-v6)
 │   ├── nn_weights.json        Active NN gate weights (Structured Hybrid v6)
-│   ├── correction.py          Per-axis, adaptive, and circle-mode math
+│   ├── correction.py          Config, right-stick deadzone, and ellipse-fit math
 │   ├── xinput_reader.py       Raw XInput reader (ctypes, no deadzone)
 │   ├── virtual_pad.py         ViGEmBus virtual Xbox 360 pad wrapper
 │   ├── requirements.txt       Runtime Python dependencies (vgamepad)

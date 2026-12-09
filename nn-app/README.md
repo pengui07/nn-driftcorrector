@@ -1,10 +1,10 @@
 # NN gate app
 
-Main Xbox Stick Drift Fix GUI with **Adaptive**, **Circle**, and
-**Circle + NN gate** modes. In Circle + NN gate mode, a tiny temporal
-network decides resting-vs-held while the analytic radial mapping
-handles stick geometry. The pre-NN app is preserved at the
-`stable-circle-v1` git tag.
+Main Xbox Stick Drift Fix GUI using **Circle + NN gate** mode: a tiny
+temporal neural network decides resting-vs-held while radial ellipse
+mapping handles stick geometry. The legacy per-axis adaptive and
+analytic circle correctors are archived under `../archive/` (and
+preserved at the `stable-circle-v1` git tag).
 
 - Weights: `nn_weights.json` (version 6) — **Structured Hybrid 2D/Axis-Aware +
   Boot-Latched** entry MLP (`12 → 16 → 8 → 1`, 353 learned params) +
@@ -17,10 +17,10 @@ handles stick geometry. The pre-NN app is preserved at the
     FR / `984` MR), **47 ms** median outside-deadzone reset speed.
   - **Runtime:** pure-Python inference (`nn_gate.py`, ~400 arithmetic
     operations per poll, zero numpy/torch).
-- If `nn_weights.json` is missing/unreadable, this mode falls back
-  to the analytic circle corrector automatically.
-- Local state (`config.json`, `calibration_log.json`, `circle_log.json`,
-  all git-ignored) is stored here alongside the app.
+- If `nn_weights.json` is missing/unreadable, the app falls back to
+  plain radial deadzone mapping automatically.
+- Local state (`config.json`, `circle_log.json`, both git-ignored) is
+  stored here alongside the app.
   The HidHide whitelist already covers the shared Python interpreter.
 
 Run via `run_nn.bat` (creates `..\.venv` on first run) or directly:
@@ -30,9 +30,8 @@ cd nn-app
 ..\.venv\Scripts\python.exe app_nn.py
 ```
 
-Then select the **Circle + NN gate** radio, Start correction, and
-watch `p_rest` in the readout: near 0 while holding/moving, rising
-toward 1 in ~0.10–0.25 s after you flick and let go, and dropping back
-to 0 within ~15 ms when you re-grab.
+Click **Start correction**, and watch `p_rest` in the readout: near 0
+while holding/moving, rising toward 1 shortly after you let go, and
+dropping back to 0 within ~15 ms when you re-grab.
 
 Tests: `..\.venv\Scripts\python.exe -m unittest discover -s ..\tests`

@@ -11,5 +11,6 @@ calibration_log.json
 circle_log.json
 nn_dataset*.json
 
-# Archive
+# Local
 archive/
+todo.txt
