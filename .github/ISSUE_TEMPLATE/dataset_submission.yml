@@ -1,0 +1,71 @@
+name: Dataset Submission (Comp-5)
+description: Submit a 5-run composite stick capture from the web collector to help train the generalized NN base model.
+title: "[Dataset] "
+labels: ["dataset"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for contributing stick data!
+        Capture a **5-run composite (`comp-5`)** at **https://pengui07.github.io/nn-driftcorrector/**, download the `.json` file, and drag & drop it into the **Dataset file** box below.
+
+  - type: input
+    id: controller
+    attributes:
+      label: Controller model / Gamepad ID
+      description: Auto-filled from the web collector (or type your controller model, e.g. Xbox Series X USB / DualSense / 8BitDo).
+      placeholder: Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b12)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stick
+    attributes:
+      label: Captured stick
+      options:
+        - Left stick
+        - Right stick
+    validations:
+      required: true
+
+  - type: dropdown
+    id: condition
+    attributes:
+      label: Stick condition / failure mode
+      options:
+        - Drifting / sticky (hysteresis or stays where pushed)
+        - Noisy / chattering / jittery pot
+        - Creeping drift (slowly drifts while untouched)
+        - Healthy stick (negative / baseline data)
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: input
+    id: stats
+    attributes:
+      label: Capture summary (auto-filled)
+      description: Run count, sample rate, and quality diagnostics from the collector.
+      placeholder: "5/5 runs | ~120 Hz | 42,000 samples"
+    validations:
+      required: false
+
+  - type: textarea
+    id: dataset_file
+    attributes:
+      label: Dataset JSON file (drag & drop your downloaded .json here)
+      description: |
+        Drag and drop the downloaded `nn_dataset_composite_*.json` file right into this box (GitHub supports `.json` and `.zip` attachments up to 25 MB).
+        Please include all **5 runs (comp-5)** so we can run 5-fold Leave-One-Run-Out validation.
+      placeholder: Drag & drop nn_dataset_composite_*.json here...
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes (optional)
+      description: Any quirks (e.g., which direction sticks worst, USB vs Bluetooth, polling rate, Hall effect vs ALPS pot).
+      placeholder: Example - Y axis sticks up around +0.80 after flicking up, X axis is healthy.
+    validations:
+      required: false

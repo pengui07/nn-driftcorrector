@@ -272,9 +272,23 @@ xbox-stick-fix/
 │   ├── compat-gate/           Standalone compatibility gate reference
 │   └── tools/
 │       └── nn_capture_app.py  19-phase v3 dataset capture GUI (5-run composite)
-├── docs/data-sets/            Local capture datasets (git-ignored)
+├── docs/
+│   ├── index.html             GitHub Pages comp-5 browser dataset collector (Web Gamepad API)
+│   └── data-sets/             Local capture datasets (git-ignored)
+├── .github/ISSUE_TEMPLATE/
+│   └── dataset_submission.yml GitHub Issue form for comp-5 dataset submissions
 └── archive/                   Local archived experiments, tests, and CLI tools (git-ignored)
 ```
+
+## Contributing Stick Data (Comp-5)
+
+To help generalize the base NN model across more controllers, drift types, and healthy sticks:
+
+1. Open **<https://pengui07.github.io/nn-driftcorrector/>** in Chrome or Edge (zero install, uses the Web Gamepad API).
+2. Connect your controller, pick Left or Right stick + stick condition, and record a **5-run composite (`comp-5`)**.
+3. Click **Download Comp-5 JSON**, then click **Open GitHub Issue** and drag & drop the downloaded `.json` file into the issue form.
+
+*(Enable GitHub Pages once in repo **Settings → Pages → Deploy from branch `main` / `/docs`**.)*
 
 ## Development / regression safety
 

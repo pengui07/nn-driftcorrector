@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NN Stick Drift Fix — Comp-5 Dataset Collector</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --border: #2a2f3a;
+    --text: #e6e9ef;
+    --muted: #9aa3b2;
+    --accent: #3b82f6;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  h1 { margin: 0; font-size: 1.35rem; font-weight: 700; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
+  .dot.ok { background: var(--green); }
+  .grid {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .card + .card { margin-top: 14px; }
+  .prompt-box {
+    min-height: 62px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #11141a;
+    border: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+  .prompt-main { font-size: 1.05rem; font-weight: 700; }
+  .prompt-sub { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .prompt-box.rest { border-color: #166534; background: #0f2418; }
+  .prompt-box.rest .prompt-main { color: #4ade80; }
+  .prompt-box.move { border-color: #1d4ed8; background: #101d36; }
+  .prompt-box.move .prompt-main { color: #60a5fa; }
+  .prompt-box.flick { border-color: #b45309; background: #261b0c; }
+  .prompt-box.flick .prompt-main { color: #fbbf24; }
+  canvas {
+    display: block;
+    margin: 0 auto;
+    background: #11141a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .readout { margin-top: 10px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+  .bar-track {
+    width: 100%;
+    height: 10px;
+    background: #11141a;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 10px 0 6px;
+  }
+  .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 60ms linear; }
+  .bar-fill.done { background: var(--green); }
+  h2 { margin: 0 0 10px; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  label.field { display: block; font-size: 0.85rem; color: var(--muted); margin: 8px 0 4px; }
+  select, input[type="text"] {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #11141a;
+    color: var(--text);
+    font-size: 0.9rem;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1; min-width: 120px; }
+  button {
+    cursor: pointer;
+    padding: 9px 14px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #232834;
+    color: var(--text);
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  button:hover:not(:disabled) { background: #2d3444; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: #2563eb; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #2563eb; }
+  button.success { background: #16a34a; border-color: #15803d; color: #fff; }
+  button.success:hover:not(:disabled) { background: #15803d; }
+  button.danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }
+  button.danger:hover:not(:disabled) { background: #991b1b; }
+  .slots {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+    margin: 10px 0 12px;
+  }
+  .slot {
+    text-align: center;
+    padding: 8px 4px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #11141a;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .slot.filled { border-color: #166534; background: #0f2418; color: #4ade80; font-weight: 600; }
+  .slot.active { border-color: var(--accent); color: #93c5fd; }
+  .review {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid #1d4ed8;
+    background: #101d36;
+    display: none;
+  }
+  .review.show { display: block; }
+  .note { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 0.86rem; color: var(--text); cursor: pointer; }
+  footer { margin-top: 16px; font-size: 0.8rem; color: var(--muted); text-align: center; }
+  a { color: #60a5fa; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>NN Stick Drift Fix — Comp-5 Dataset Collector</h1>
+      <div class="note" style="margin-top:2px;">
+        Record a 5-run composite (<code>comp-5</code>) in your browser and submit it to
+        <a href="https://github.com/pengui07/nn-driftcorrector" target="_blank" rel="noopener">pengui07/nn-driftcorrector</a>.
+      </div>
+    </div>
+    <div class="pill">
+      <span id="padDot" class="dot"></span>
+      <span id="padStatus">Press any button on your controller...</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Left: live stick plot & prompt -->
+    <div class="card">
+      <div id="promptBox" class="prompt-box">
+        <div id="promptMain" class="prompt-main">Ready to capture Run #1 of 5</div>
+        <div id="promptSub" class="prompt-sub">Connect controller, pick stick &amp; condition, then click Start Run.</div>
+      </div>
+      <canvas id="stickCanvas" width="340" height="340"></canvas>
+      <div class="bar-track"><div id="progBar" class="bar-fill"></div></div>
+      <div class="readout mono">
+        <span id="lblXY">X +0.000  Y +0.000  r 0.000</span>
+        <span id="lblRate">0 Hz</span>
+      </div>
+      <div id="lblFit" class="mono" style="margin-top:4px;">Circle fit: default (0.00, 0.00) r=(1.00, 1.00)</div>
+    </div>
+
+    <!-- Right: setup, comp-5 capture, export & GitHub Issue -->
+    <div>
+      <div class="card">
+        <h2>1. Controller &amp; Stick Setup</h2>
+        <div class="row">
+          <div>
+            <label class="field" for="selPad">Detected Gamepad</label>
+            <select id="selPad"><option value="">No controller detected</option></select>
+          </div>
+          <div>
+            <label class="field" for="selStick">Stick to Record</label>
+            <select id="selStick">
+              <option value="left">Left stick</option>
+              <option value="right">Right stick</option>
+            </select>
+          </div>
+        </div>
+        <label class="field" for="selCond">Stick Condition / Failure Mode</label>
+        <select id="selCond">
+          <option value="Drifting / sticky (hysteresis or stays where pushed)">Drifting / sticky (hysteresis or stays where pushed)</option>
+          <option value="Noisy / chattering / jittery pot">Noisy / chattering / jittery pot</option>
+          <option value="Creeping drift (slowly drifts while untouched)">Creeping drift (slowly drifts while untouched)</option>
+          <option value="Healthy stick (negative / baseline data)">Healthy stick (negative / baseline data)</option>
+          <option value="Other (describe below)">Other</option>
+        </select>
+        <div class="row" style="margin-top:10px;">
+          <button id="btnCalCircle" type="button">Calibrate Circle (10 s, optional)</button>
+          <label class="chk" style="flex:0 0 auto;">
+            <input id="chkAudio" type="checkbox" checked /> Audio cues
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. Record 5-Run Composite (Comp-5)</h2>
+        <div class="slots" id="slots"></div>
+        <div class="row">
+          <button id="btnStart" class="primary" type="button" disabled>Start Run #1 (~70 s)</button>
+          <button id="btnStop" type="button" disabled>Cancel Run</button>
+          <button id="btnClear" class="danger" type="button" style="flex:0 0 auto;">Clear All</button>
+        </div>
+
+        <div id="reviewBox" class="review">
+          <div style="font-weight:700; margin-bottom:4px;" id="reviewTitle">Run finished — review quality</div>
+          <div class="mono" id="reviewStats" style="margin-bottom:10px;"></div>
+          <div class="row">
+            <button id="btnKeep" class="success" type="button">Keep Run</button>
+            <button id="btnDiscard" type="button">Discard &amp; Redo</button>
+          </div>
+        </div>
+
+        <div class="note">
+          Keep this browser tab in the foreground during each ~70 s run so sampling stays at full speed.
+          Progress saves automatically in your browser.
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. Download &amp; Submit via GitHub Issue</h2>
+        <div class="row">
+          <button id="btnDownload" class="success" type="button" disabled>Download Comp-5 JSON (0/5)</button>
+          <button id="btnIssue" class="primary" type="button" disabled>Open GitHub Issue</button>
+        </div>
+        <div id="submitNote" class="note">
+          Complete all <strong>5 runs (comp-5)</strong> for 5-fold Leave-One-Run-Out validation, download the
+          <code>.json</code> file, then click <strong>Open GitHub Issue</strong> and drag &amp; drop the file into the issue box.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Uses the browser <strong>Web Gamepad API</strong> (raw XInput on Chrome/Edge, zero install, works with Xbox / DualSense / Switch Pro / 8BitDo).
+    Data never leaves your browser until you attach it to GitHub.
+  </footer>
+</div>
+
+<script>
+(() => {
+  const REPO_ISSUES = "https://github.com/pengui07/nn-driftcorrector/issues/new";
+  const STORAGE_KEY = "nn_drift_comp5_v1";
+  const TARGET_RUNS = 5;
+  const CAL_SECS = 10.0;
+
+  // 21-phase protocol (~70 s/run), backwards-compatible with v3_composite trainers.
+  // [key, instruction, duration_s, rest_after_s|null, target_xy|null, transition_s, style]
+  const PHASES = [
+    ["boot_hands_off",     "Hands OFF - do not touch the stick",                3.0, 0.50, [ 0.0,  0.0], 0.50, "rest"],
+    ["hold_up",            "Hold FULLY UP and keep holding",                    2.5, null, [ 0.0,  1.0], 0.75, "move"],
+    ["release_from_up",    "LET GO NOW! Hands completely off",                  4.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+    ["quick_flick_up",     "Quick FLICK UP, then LET GO immediately",           3.5, 1.00, [ 0.0,  1.0], 1.00, "flick"],
+    ["regrab_slow_up",     "Slowly push UP slightly from rest and HOLD",        3.0, null, [ 0.0,  0.85],0.75, "move"],
+    ["hold_down",          "Hold FULLY DOWN and keep holding",                  2.5, null, [ 0.0, -1.0], 0.75, "move"],
+    ["release_from_down",  "LET GO NOW! Hands completely off",                  4.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+    ["hold_left",          "Hold FULLY LEFT and keep holding",                  2.5, null, [-1.0,  0.0], 0.75, "move"],
+    ["release_from_left",  "LET GO NOW! Hands completely off",                  3.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+    ["hold_right",         "Hold FULLY RIGHT and keep holding",                 2.5, null, [ 1.0,  0.0], 0.75, "move"],
+    ["release_from_right", "LET GO NOW! Hands completely off",                  3.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+    ["quick_flick_side",   "Quick FLICK RIGHT, then LET GO immediately",        3.5, 1.00, [ 1.0,  0.0], 1.00, "flick"],
+    ["hold_diag",          "Hold FULLY UP-RIGHT (diagonal) and keep holding",   2.5, null, [ 0.7,  0.7], 0.75, "move"],
+    ["release_from_diag",  "LET GO NOW! Hands completely off",                  4.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+    ["hold_partial",       "Hold HALF WAY UP and keep holding",                 3.5, null, [ 0.0,  0.5], 0.75, "move"],
+    ["slow_ease_hold",     "Push FULL UP, SLOWLY EASE to half & HOLD",          4.5, null, [ 0.0,  0.5], 0.75, "move"],
+    ["micro_aim",          "Gentle MICRO-AIM (tiny slow moves mid-stick)",      3.5, null, [ 0.0,  0.5], 0.75, "move"],
+    ["strafe_taps",        "Quick LEFT-RIGHT strafe taps (thumb on stick)",     3.5, null, null,         0.75, "move"],
+    ["circles_cw",         "Rotate in smooth CLOCKWISE circles",                3.5, null, null,         0.75, "move"],
+    ["circles_ccw",        "Rotate in smooth COUNTER-CLOCKWISE circles",        3.5, null, null,         0.75, "move"],
+    ["final_hands_off",    "LET GO NOW! Hands completely off",                  4.5, 0.75, [ 0.0,  0.0], 0.75, "rest"],
+  ];
+
+  const PHASE_STARTS = [];
+  let TOTAL_SECS = 0;
+  for (const p of PHASES) {
+    PHASE_STARTS.push(TOTAL_SECS);
+    TOTAL_SECS += p[2];
+  }
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("stickCanvas");
+  const ctx = canvas.getContext("2d");
+
+  let audioCtx = null;
+  function beep(kind) {
+    if (!$("chkAudio").checked) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = kind === "rest" ? 880 : (kind === "flick" ? 680 : 480);
+      gain.gain.value = 0.07;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + (kind === "rest" ? 0.09 : 0.06));
+    } catch (_) {}
+  }
+
+  let savedRuns = [];
+  let circleFit = { center_x: 0.0, center_y: 0.0, radius_x: 1.0, radius_y: 1.0, deadzone: 0.10 };
+  let activePadIdx = null;
+  let mode = "idle"; // "idle" | "calibrate" | "capture" | "review"
+  let calStart = 0;
+  let calSamples = [];
+  let capStart = 0;
+  let capSamples = [];
+  let capTimer = null;
+  let capSeq = 0;
+  let lastT = -1;
+  let lastPhaseIdx = -1;
+  let pendingRun = null;
+  let lastXY = [0, 0];
+  let liveHzCount = 0;
+  let liveHzLast = performance.now();
+  let liveHz = 0;
+
+  function loadStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (Array.isArray(obj.runs)) savedRuns = obj.runs;
+      if (obj.circleFit) circleFit = obj.circleFit;
+      if (obj.stick) $("selStick").value = obj.stick;
+      if (obj.condition) $("selCond").value = obj.condition;
+    } catch (_) {}
+  }
+
+  function saveStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        runs: savedRuns,
+        circleFit,
+        stick: $("selStick").value,
+        condition: $("selCond").value,
+      }));
+    } catch (_) {}
+  }
+
+  function r5(v) { return Math.round(v * 1e5) / 1e5; }
+  function r4(v) { return Math.round(v * 1e4) / 1e4; }
+  function clamp(v, lo = -1, hi = 1) { return v < lo ? lo : v > hi ? hi : v; }
+
+  function phaseAt(tRel) {
+    for (let i = 0; i < PHASES.length; i++) {
+      const start = PHASE_STARTS[i];
+      const dur = PHASES[i][2];
+      if (tRel < start + dur) {
+        const el = tRel - start;
+        const restAfter = PHASES[i][3];
+        const trans = PHASES[i][5];
+        if (el < trans) return [i, -1, el];
+        if (restAfter === null || el < restAfter) return [i, 0, el];
+        return [i, 1, el];
+      }
+    }
+    return [PHASES.length - 1, 1, PHASES[PHASES.length - 1][2]];
+  }
+
+  function readGamepad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const available = [];
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) available.push(pads[i]);
+    }
+    const sel = $("selPad");
+    const curVal = sel.value;
+    if (available.length === 0) {
+      if (sel.options.length !== 1 || sel.options[0].value !== "") {
+        sel.innerHTML = '<option value="">No controller detected</option>';
+      }
+      activePadIdx = null;
+      $("padDot").classList.remove("ok");
+      $("padStatus").textContent = "Press any button on your controller...";
+      return null;
+    }
+    // Sync dropdown only if pad list changed
+    const sig = available.map(p => `${p.index}:${p.id}`).join("|");
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = available.map(p => `<option value="${p.index}">[${p.index}] ${p.id}</option>`).join("");
+      if (available.some(p => String(p.index) === curVal)) sel.value = curVal;
+    }
+    activePadIdx = Number(sel.value);
+    const gp = pads[activePadIdx] || available[0];
+    if (!gp) return null;
+    $("padDot").classList.add("ok");
+    $("padStatus").textContent = gp.id.slice(0, 44);
+    // Flip Y axes to match XInput (+1 = UP, -1 = DOWN)
+    const lx = clamp(gp.axes[0] || 0);
+    const ly = clamp(-(gp.axes[1] || 0));
+    const rx = clamp(gp.axes[2] || 0);
+    const ry = clamp(-(gp.axes[3] || 0));
+    let buttons = 0;
+    for (let b = 0; b < Math.min(16, gp.buttons.length); b++) {
+      if (gp.buttons[b] && gp.buttons[b].pressed) buttons |= (1 << b);
+    }
+    const isRight = $("selStick").value === "right";
+    return {
+      id: gp.id,
+      x: isRight ? rx : lx,
+      y: isRight ? ry : ly,
+      ox: isRight ? lx : rx,
+      oy: isRight ? ly : ry,
+      buttons,
+    };
+  }
+
+  function fitCircle(samples) {
+    if (samples.length < 30) return { center_x: 0, center_y: 0, radius_x: 1, radius_y: 1, deadzone: 0.10 };
+    const xs = samples.map(p => p[0]).sort((a, b) => a - b);
+    const ys = samples.map(p => p[1]).sort((a, b) => a - b);
+    const n = xs.length;
+    const lo = Math.round(0.005 * (n - 1));
+    const hi = Math.round(0.995 * (n - 1));
+    return {
+      center_x: r4(clamp((xs[lo] + xs[hi]) / 2, -0.7, 0.7)),
+      center_y: r4(clamp((ys[lo] + ys[hi]) / 2, -0.7, 0.7)),
+      radius_x: r4(clamp((xs[hi] - xs[lo]) / 2, 0.30, 1.05)),
+      radius_y: r4(clamp((ys[hi] - ys[lo]) / 2, 0.30, 1.05)),
+      deadzone: 0.10,
+    };
+  }
+
+  function analyzeRun(samples) {
+    const n = samples.length;
+    const dts = [];
+    let maxR = 0;
+    for (let i = 0; i < n; i++) {
+      const r = Math.hypot(samples[i][1], samples[i][2]);
+      if (r > maxR) maxR = r;
+      if (i > 0) dts.push((samples[i][0] - samples[i - 1][0]) * 1000);
+    }
+    dts.sort((a, b) => a - b);
+    const medDt = dts.length ? dts[Math.floor(dts.length * 0.5)] : 0;
+    const p95Dt = dts.length ? dts[Math.floor(dts.length * 0.95)] : 0;
+    const dur = n > 1 ? (samples[n - 1][0] - samples[0][0]) : 1;
+    const hz = n / Math.max(0.1, dur);
+
+    // Second-difference HF jitter during final_hands_off tail
+    const lastPh = PHASES.length - 1;
+    const tail = samples.filter(s => s[3] === lastPh);
+    const hf = [];
+    for (let k = 2; k < tail.length; k++) {
+      const d2x = tail[k][1] - 2 * tail[k - 1][1] + tail[k - 2][1];
+      const d2y = tail[k][2] - 2 * tail[k - 1][2] + tail[k - 2][2];
+      hf.push(0.5 * Math.hypot(d2x, d2y));
+    }
+    hf.sort((a, b) => a - b);
+    const hfP95 = hf.length ? hf[Math.floor(hf.length * 0.95)] : 0;
+    return {
+      samples: n,
+      effective_hz: Math.round(hz * 10) / 10,
+      median_dt_ms: Math.round(medDt * 10) / 10,
+      p95_dt_ms: Math.round(p95Dt * 10) / 10,
+      max_r: Math.round(maxR * 1000) / 1000,
+      hf_jitter_p95: Math.round(hfP95 * 10000) / 10000,
+    };
+  }
+
+  function updateUI() {
+    const n = savedRuns.length;
+    const nextRun = Math.min(TARGET_RUNS, n + 1);
+    const slots = $("slots");
+    slots.innerHTML = "";
+    for (let i = 0; i < TARGET_RUNS; i++) {
+      const div = document.createElement("div");
+      div.className = "slot" + (i < n ? " filled" : (i === n && mode === "capture" ? " active" : ""));
+      div.textContent = i < n ? `Run #${i + 1} ✓` : `Run #${i + 1}`;
+      slots.appendChild(div);
+    }
+
+    const busy = (mode === "capture" || mode === "calibrate");
+    const hasPad = activePadIdx !== null;
+    $("btnStart").disabled = busy || mode === "review" || !hasPad || n >= TARGET_RUNS;
+    $("btnStart").textContent = n >= TARGET_RUNS
+      ? "All 5 Runs Complete ✓"
+      : `Start Run #${nextRun} (~${Math.round(TOTAL_SECS)} s)`;
+    $("btnStop").disabled = !busy;
+    $("btnCalCircle").disabled = busy || mode === "review" || !hasPad;
+    $("selPad").disabled = busy;
+    $("selStick").disabled = busy || n > 0;
+    $("btnClear").disabled = busy || (n === 0 && !pendingRun);
+
+    const readyFull = (n >= TARGET_RUNS && !busy && mode !== "review");
+    $("btnDownload").disabled = (n === 0 || busy || mode === "review");
+    $("btnIssue").disabled = (n === 0 || busy || mode === "review");
+    $("btnDownload").textContent = readyFull
+      ? "Download Comp-5 JSON (5/5 ✓)"
+      : `Download JSON (${n}/${TARGET_RUNS})`;
+    $("submitNote").innerHTML = readyFull
+      ? '<strong>Comp-5 complete!</strong> Click <strong>Download Comp-5 JSON</strong>, then click <strong>Open GitHub Issue</strong> and drag &amp; drop the file into the issue.'
+      : `Complete all <strong>5 runs (comp-5)</strong> for 5-fold Leave-One-Run-Out validation (${n}/5 recorded).`;
+
+    $("lblFit").textContent =
+      `Circle fit: (${circleFit.center_x >= 0 ? "+" : ""}${circleFit.center_x.toFixed(2)}, ` +
+      `${circleFit.center_y >= 0 ? "+" : ""}${circleFit.center_y.toFixed(2)})  ` +
+      `r=(${circleFit.radius_x.toFixed(2)}, ${circleFit.radius_y.toFixed(2)})`;
+  }
+
+  function setPrompt(main, sub, style = "") {
+    const box = $("promptBox");
+    box.className = "prompt-box" + (style ? " " + style : "");
+    $("promptMain").textContent = main;
+    $("promptSub").textContent = sub;
+  }
+
+  function drawStick(x, y, target) {
+    const W = canvas.width, H = canvas.height;
+    const cx = W / 2, cy = H / 2, S = W / 2 - 22;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = "#333946";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(22, 22, W - 44, H - 44);
+    ctx.beginPath();
+    ctx.moveTo(cx, 22); ctx.lineTo(cx, H - 22);
+    ctx.moveTo(22, cy); ctx.lineTo(W - 22, cy);
+    ctx.stroke();
+
+    // Deadzone ring
+    const dz = circleFit.deadzone || 0.10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, dz * S, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.04)";
+    ctx.fill();
+    ctx.strokeStyle = "#525b6e";
+    ctx.stroke();
+
+    // Target cue
+    if (target) {
+      const tx = cx + target[0] * S;
+      const ty = cy - target[1] * S;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 14, 0, Math.PI * 2);
+      ctx.strokeStyle = "#22c55e";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    // Live raw stick dot
+    const px = cx + x * S;
+    const py = cy - y * S;
+    ctx.beginPath();
+    ctx.arc(px, py, 7, 0, Math.PI * 2);
+    ctx.fillStyle = "#ef4444";
+    ctx.fill();
+    ctx.strokeStyle = "#fecaca";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  function startCapture() {
+    if (activePadIdx === null || savedRuns.length >= TARGET_RUNS) return;
+    mode = "capture";
+    capSamples = [];
+    capSeq = 0;
+    lastT = -1;
+    lastPhaseIdx = -1;
+    capStart = performance.now();
+    $("reviewBox").classList.remove("show");
+    $("progBar").classList.remove("done");
+    updateUI();
+
+    capTimer = setInterval(() => {
+      if (mode !== "capture") return;
+      const st = readGamepad();
+      const tRel = (performance.now() - capStart) / 1000.0;
+      if (tRel >= TOTAL_SECS) {
+        finishCapture();
+        return;
+      }
+      if (!st) return;
+      const tRounded = r4(tRel);
+      if (tRounded <= lastT) return;
+      lastT = tRounded;
+      const [pidx, rlab] = phaseAt(tRel);
+      capSeq += 1;
+      capSamples.push([
+        tRounded, r5(st.x), r5(st.y), pidx, rlab,
+        0.0, 0.0, 0.0,
+        r5(st.ox), r5(st.oy), st.buttons, capSeq,
+      ]);
+      lastXY = [st.x, st.y];
+    }, 4);
+  }
+
+  function finishCapture() {
+    if (capTimer) { clearInterval(capTimer); capTimer = null; }
+    mode = "review";
+    const gp = readGamepad();
+    const q = analyzeRun(capSamples);
+    const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
+    pendingRun = {
+      run_id: savedRuns.length + 1,
+      captured_at: nowStr,
+      controller_id: gp ? gp.id : "unknown",
+      stick: $("selStick").value,
+      circle_fit: { ...circleFit },
+      phases: PHASES.map(p => ({
+        key: p[0], instruction: p[1], duration_s: p[2], rest_after: p[3], transition_s: p[5],
+      })),
+      columns: ["t", "lx", "ly", "phase", "rest_label", "p_rest", "nn_lx", "nn_ly", "rx", "ry", "buttons", "packet"],
+      quality: q,
+      samples: capSamples,
+    };
+    $("progBar").style.width = "100%";
+    $("progBar").classList.add("done");
+    setPrompt(`Run #${pendingRun.run_id} captured!`, "Review stats on the right and click Keep or Discard.", "rest");
+    $("reviewTitle").textContent = `Run #${pendingRun.run_id} of ${TARGET_RUNS} — Review`;
+    $("reviewStats").textContent =
+      `${q.samples} samples | ${q.effective_hz} Hz | med dt ${q.median_dt_ms} ms (p95 ${q.p95_dt_ms} ms) | ` +
+      `max r ${q.max_r} | hf jitter ${q.hf_jitter_p95}`;
+    $("reviewBox").classList.add("show");
+    beep("rest");
+    updateUI();
+  }
+
+  function cancelActive() {
+    if (capTimer) { clearInterval(capTimer); capTimer = null; }
+    mode = "idle";
+    pendingRun = null;
+    $("progBar").style.width = "0%";
+    $("progBar").classList.remove("done");
+    $("reviewBox").classList.remove("show");
+    setPrompt(`Ready for Run #${Math.min(TARGET_RUNS, savedRuns.length + 1)} of ${TARGET_RUNS}`,
+              "Click Start Run when ready.");
+    updateUI();
+  }
+
+  function buildCompositePayload() {
+    const first = savedRuns[0] || {};
+    return {
+      format: "v3_composite",
+      source: "web_gamepad_collector",
+      target_runs: TARGET_RUNS,
+      created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      controller_id: first.controller_id || ($("selPad").selectedOptions[0]?.textContent || "unknown"),
+      stick: $("selStick").value,
+      condition: $("selCond").value,
+      user_agent: navigator.userAgent,
+      runs: savedRuns,
+    };
+  }
+
+  function summaryStatsText() {
+    const n = savedRuns.length;
+    const totalS = savedRuns.reduce((a, r) => a + r.samples.length, 0);
+    const avgHz = n ? (savedRuns.reduce((a, r) => a + (r.quality?.effective_hz || 0), 0) / n).toFixed(1) : "0";
+    const avgJit = n ? (savedRuns.reduce((a, r) => a + (r.quality?.hf_jitter_p95 || 0), 0) / n).toFixed(4) : "0";
+    return `${n}/${TARGET_RUNS} runs | ${avgHz} Hz | ${totalS} samples | hf_jitter=${avgJit}`;
+  }
+
+  // Event bindings
+  $("btnStart").addEventListener("click", startCapture);
+  $("btnStop").addEventListener("click", cancelActive);
+
+  $("btnCalCircle").addEventListener("click", () => {
+    if (activePadIdx === null) return;
+    mode = "calibrate";
+    calSamples = [];
+    calStart = performance.now();
+    setPrompt("Rotate stick in smooth FULL circles (CW & CCW)", "Keep moving against the rim for 10 seconds...", "move");
+    updateUI();
+  });
+
+  $("btnKeep").addEventListener("click", () => {
+    if (!pendingRun) return;
+    savedRuns.push(pendingRun);
+    pendingRun = null;
+    mode = "idle";
+    $("reviewBox").classList.remove("show");
+    $("progBar").style.width = "0%";
+    $("progBar").classList.remove("done");
+    saveStorage();
+    if (savedRuns.length >= TARGET_RUNS) {
+      setPrompt("All 5 runs (Comp-5) saved!", "Download the JSON below and attach it to a GitHub Issue.", "rest");
+    } else {
+      setPrompt(`Saved! Ready for Run #${savedRuns.length + 1} of ${TARGET_RUNS}`,
+                "Take a quick breather, then click Start Run.");
+    }
+    updateUI();
+  });
+
+  $("btnDiscard").addEventListener("click", () => {
+    pendingRun = null;
+    mode = "idle";
+    $("reviewBox").classList.remove("show");
+    $("progBar").style.width = "0%";
+    setPrompt(`Run discarded — ready to redo Run #${savedRuns.length + 1}`, "Click Start Run when ready.");
+    updateUI();
+  });
+
+  $("btnClear").addEventListener("click", () => {
+    if (!confirm(`Clear all ${savedRuns.length} saved run(s)?`)) return;
+    savedRuns = [];
+    pendingRun = null;
+    mode = "idle";
+    $("reviewBox").classList.remove("show");
+    saveStorage();
+    setPrompt("Ready to capture Run #1 of 5", "Click Start Run when ready.");
+    updateUI();
+  });
+
+  $("selStick").addEventListener("change", saveStorage);
+  $("selCond").addEventListener("change", saveStorage);
+
+  $("btnDownload").addEventListener("click", () => {
+    if (savedRuns.length === 0) return;
+    if (savedRuns.length < TARGET_RUNS && !confirm(
+      `Only ${savedRuns.length}/${TARGET_RUNS} runs recorded. Comp-5 (5 runs) is recommended for training. Download anyway?`
+    )) return;
+    const payload = buildCompositePayload();
+    const json = JSON.stringify(payload);
+    const blob = new Blob([json], { type: "application/json" });
+    const slug = (payload.controller_id || "pad").toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 28);
+    const fname = `nn_dataset_composite_${slug}_${payload.stick}_${savedRuns.length}runs.json`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fname;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+
+  $("btnIssue").addEventListener("click", () => {
+    if (savedRuns.length === 0) return;
+    const payload = buildCompositePayload();
+    const stickLabel = payload.stick === "right" ? "Right stick" : "Left stick";
+    const ctrlShort = (payload.controller_id || "Controller").split("(")[0].trim();
+    const params = new URLSearchParams({
+      template: "dataset_submission.yml",
+      title: `[Dataset] ${ctrlShort} (${stickLabel}, ${savedRuns.length}/${TARGET_RUNS} runs)`,
+      controller: payload.controller_id || "",
+      stick: stickLabel,
+      condition: payload.condition || "",
+      stats: summaryStatsText(),
+    });
+    window.open(`${REPO_ISSUES}?${params.toString()}`, "_blank", "noopener");
+  });
+
+  // Main animation / UI loop
+  function frame() {
+    const st = readGamepad();
+    let target = null;
+    if (st) {
+      lastXY = [st.x, st.y];
+      liveHzCount += 1;
+      const now = performance.now();
+      if (now - liveHzLast >= 500) {
+        liveHz = Math.round((liveHzCount * 1000) / (now - liveHzLast));
+        liveHzCount = 0;
+        liveHzLast = now;
+      }
+      const r = Math.hypot(st.x, st.y);
+      $("lblXY").textContent =
+        `X ${st.x >= 0 ? "+" : ""}${st.x.toFixed(3)}  ` +
+        `Y ${st.y >= 0 ? "+" : ""}${st.y.toFixed(3)}  r ${r.toFixed(3)}`;
+      $("lblRate").textContent = mode === "capture"
+        ? `${Math.round(capSamples.length / Math.max(0.1, (performance.now() - capStart) / 1000))} Hz`
+        : `${liveHz} Hz`;
+
+      if (mode === "calibrate") {
+        const el = (performance.now() - calStart) / 1000.0;
+        calSamples.push([st.x, st.y]);
+        $("progBar").style.width = `${Math.min(100, (el / CAL_SECS) * 100)}%`;
+        setPrompt("Rotate stick in smooth FULL circles (CW & CCW)",
+                  `${Math.max(0, CAL_SECS - el).toFixed(1)} s remaining (${calSamples.length} samples)`, "move");
+        if (el >= CAL_SECS) {
+          circleFit = fitCircle(calSamples);
+          saveStorage();
+          mode = "idle";
+          $("progBar").style.width = "0%";
+          setPrompt("Circle calibrated!", `Ready for Run #${Math.min(TARGET_RUNS, savedRuns.length + 1)} of ${TARGET_RUNS}.`, "rest");
+          beep("rest");
+          updateUI();
+        }
+      } else if (mode === "capture") {
+        const tRel = (performance.now() - capStart) / 1000.0;
+        const [pidx] = phaseAt(tRel);
+        const ph = PHASES[pidx];
+        target = ph[4];
+        if (pidx !== lastPhaseIdx) {
+          lastPhaseIdx = pidx;
+          beep(ph[6]);
+        }
+        const rem = Math.max(0, TOTAL_SECS - tRel);
+        $("progBar").style.width = `${Math.min(100, (tRel / TOTAL_SECS) * 100)}%`;
+        setPrompt(ph[1], `Run #${savedRuns.length + 1}/${TARGET_RUNS}  •  Step ${pidx + 1}/${PHASES.length}  •  ${rem.toFixed(1)} s left`, ph[6]);
+      }
+    }
+    drawStick(lastXY[0], lastXY[1], target);
+    if (mode === "idle") updateUI();
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("gamepadconnected", updateUI);
+  window.addEventListener("gamepaddisconnected", updateUI);
+  loadStorage();
+  updateUI();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
