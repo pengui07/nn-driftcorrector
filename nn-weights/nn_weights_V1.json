@@ -1,0 +1,118 @@
+{
+  "kind": "temporal_rest_gate_mlp",
+  "version": 1,
+  "features": [
+    "r",
+    "peak_since_center",
+    "inward_recent_max_3s",
+    "still_speed_time",
+    "inward_ewma_50ms",
+    "outward_ewma_50ms"
+  ],
+  "feature_spec": {
+    "normalisation": "nx=(lx-cx)/rx, ny=(ly-cy)/ry using config circle fit",
+    "peak_since_center": "reset to r when r<0.10 else max(peak, r)",
+    "inward_ewma": "alpha=1-exp(-dt/0.05) on max(0,-dr/dt)",
+    "inward_recent_max_3s": "max inward_ewma over trailing 3 s",
+    "still_speed_time": "seconds since 2D-speed EWMA (tau 0.10 s) exceeded 0.08/s"
+  },
+  "W1": [
+    [
+      -4.0,
+      4.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      3.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      8.0,
+      0.0,
+      0.0
+    ],
+    [
+      -6.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      -10.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      2.5,
+      0.0,
+      0.0
+    ]
+  ],
+  "b1": [
+    -0.24,
+    -2.4,
+    -2.0,
+    5.4,
+    3.5,
+    -6.25
+  ],
+  "W2": [
+    [
+      3.0,
+      0.0
+    ],
+    [
+      3.0,
+      0.0
+    ],
+    [
+      3.0,
+      0.0
+    ],
+    [
+      1.5,
+      0.0
+    ],
+    [
+      0.0,
+      3.0
+    ],
+    [
+      0.0,
+      3.0
+    ]
+  ],
+  "b2": [
+    -7.0,
+    -4.5
+  ],
+  "W3": [
+    5.0,
+    4.0
+  ],
+  "b3": 4.0,
+  "metrics_on_capture": {
+    "steady_aligned_error_pct": 4.27,
+    "false_rest_samples": 15,
+    "missed_rest_samples": 27,
+    "note": "same capture used for hand design; needs a second capture to validate"
+  }
+}
