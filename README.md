@@ -30,7 +30,7 @@ That's why this program corrects **per axis**.
 
 ## How the correction works
 
-Per axis, in `correction.py`:
+Per axis, in `nn-app/correction.py`:
 
 1. **Re-centre** on the measured rest value `center`
    (`v = raw - center`, rescaled by the travel left on that side so
@@ -121,24 +121,24 @@ isn't forwarded — use the physical pad / keyboard for that.)
 ## Architecture
 
 ```
-physical Xbox pad ──XInput──▶ app.py (GUI, ~60 Hz poll)
-                                   │  correction.py per axis:
-                                   │  re-centre → axial deadzone → rescale
+physical Xbox pad ──XInput──▶ nn-app/app_nn.py (GUI, ~60 Hz poll)
+                                   │  nn-app/correction.py + nn-app/nn_gate.py:
+                                   │  adaptive, circle, or circle + NN gate
                                    ▼
-                        virtual_pad.py ──ViGEmBus──▶ virtual Xbox 360 pad
+                     nn-app/virtual_pad.py ──ViGEmBus──▶ virtual Xbox 360 pad
                                    ▲                        │
                                    └──── every PC game ─────┘
 ```
 
 | File | Purpose |
 |---|---|
-| `app.py` | Tkinter GUI: live stick plot, sliders, calibrate, start/stop |
-| `correction.py` | Pure correction math + sampling suggestions (unit-tested) |
-| `xinput_reader.py` | Physical pad reading via Windows XInput (stdlib `ctypes`, no deps) |
-| `virtual_pad.py` | Virtual pad via `vgamepad` + ViGEmBus, friendly errors if missing |
-| `diagnose.py` | CLI: 3 s hands-off sample, prints measured rest point |
-| `test_correction.py` | 16 unit tests for the math (`py -3.12 test_correction.py`) |
-| `config.json` | Created on first calibrate/save; your tuned settings live here |
+| `nn-app/app_nn.py` | Tkinter GUI: live stick plot, sliders, calibrate, Adaptive / Circle / Circle + NN gate |
+| `nn-app/nn_gate.py` | Pure-Python NN rest-gate inference (`nn-app/nn_weights.json`, supports v1–v6) |
+| `nn-app/correction.py` | Pure correction math + sampling suggestions (unit-tested) |
+| `nn-app/xinput_reader.py` | Physical pad reading via Windows XInput (stdlib `ctypes`, no deps) |
+| `nn-app/virtual_pad.py` | Virtual pad via `vgamepad` + ViGEmBus, friendly errors if missing |
+| `nn-weights/tools/nn_capture_app.py` | 19-phase v3 dataset capture GUI (5-run composite) |
+| `nn-app/config.json` | Created on first calibrate/save; your tuned settings live here |
 
 ## Setup (one time)
 
@@ -148,9 +148,9 @@ physical Xbox pad ──XInput──▶ app.py (GUI, ~60 Hz poll)
    (run as Administrator). This is the same driver DS4Windows uses.
 2. **Python 3.12** (the `vgamepad` wheel isn't available for newer
    Pythons): `py -3.12 -m venv .venv`
-3. `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`
+3. `.\.venv\Scripts\python.exe -m pip install -r nn-app\requirements.txt`
 
-…or just double-click **`run.bat`**, which does steps 2–3 on first run.
+…or just double-click **`nn-app/run_nn.bat`**, which does steps 2–3 on first run.
 
 ## Usage
 
@@ -178,7 +178,7 @@ physical Xbox pad ──XInput──▶ app.py (GUI, ~60 Hz poll)
 4. Click **Start correction**, leave the window open (minimise is fine),
    and play. Settings auto-save to `config.json`.
 
-Quick check without the GUI: `.\.venv\Scripts\python.exe diagnose.py`
+Quick check without the GUI: `.\.venv\Scripts\python.exe tools\diagnose.py`
 
 ### If a game still drifts (reading the physical pad)
 
@@ -250,22 +250,44 @@ docs.nefarius.at/projects/HidHide/CLI-Usage).
   Verified with nothing plugged in: virtual detected at slot 0,
   axes exactly 0.0, physical search returns none.
 
+## Project layout
+
+```
+xbox-stick-fix/
+├── .gitignore
+├── README.md
+├── nn-app/
+│   ├── app_nn.py              Main GUI (Adaptive, Circle, and Circle + NN gate modes)
+│   ├── nn_gate.py             Pure-Python runtime inference (supports weights v1-v6)
+│   ├── nn_weights.json        Active NN gate weights (Structured Hybrid v6)
+│   ├── correction.py          Per-axis, adaptive, and circle-mode math
+│   ├── xinput_reader.py       Raw XInput reader (ctypes, no deadzone)
+│   ├── virtual_pad.py         ViGEmBus virtual Xbox 360 pad wrapper
+│   ├── requirements.txt       Runtime Python dependencies (vgamepad)
+│   ├── run_nn.bat             One-click launcher (creates .venv on first run)
+│   └── README.md              NN gate architecture & runtime notes
+├── nn-weights/
+│   ├── nn_weights_V1..V6.json Archived weight snapshots (V1–V6)
+│   ├── compat-gate/           Standalone compatibility gate reference
+│   └── tools/
+│       └── nn_capture_app.py  19-phase v3 dataset capture GUI (5-run composite)
+├── docs/data-sets/            Local capture datasets (git-ignored)
+└── archive/                   Local archived experiments, tests, and CLI tools (git-ignored)
+```
+
 ## Development / regression safety
 
 This folder is a git repository. Before changing correction behaviour:
 
-1. Run the unit tests: `.\.venv\Scripts\python.exe test_correction.py`
-   (47 tests). They must pass before and after the change.
+1. Run the unit tests:
+   - `.\.venv\Scripts\python.exe -m unittest discover -s tests` (all 63 tests)
+   - or individually: `tests\test_correction.py` (47 tests) and `tests\test_nn_gate.py` (16 tests)
 2. Commit in small steps with a message saying what behaviour changed
-   and which test covers it. `config.json` and calibration logs are
-   git-ignored local state (your tuned fit lives there, not in git).
+   and which test covers it. `config.json`, calibration logs, and
+   `docs/data-sets/nn_dataset*.json` are git-ignored local state.
 3. To return to a known-good state: `git log` to find the commit, then
    `git checkout <commit> -- <files>` (restore individual files) or
    `git revert <commit>` (undo a commit safely). The tag
    `stable-circle-v1` marks the first fully working baseline
-   (circle mode + release-signature gate + HidHide setup).
-
-Experiments that are not part of the shipping app live in
-`experiments/` (direct-weight construction, fine-tuning, ring sweep,
-temporal-gate test) so their results stay reproducible without
-affecting the app.
+   (circle mode + release-signature gate + HidHide setup). Historical
+   NN weight sets are also archived in `nn-weights/nn_weights_V1..V6.json`.

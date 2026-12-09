@@ -1,4 +1,4 @@
-# Virtual environment (recreate with run.bat)
+# Virtual environment (recreate with nn-app/run_nn.bat)
 .venv/
 
 # Python cache
@@ -10,4 +10,6 @@ config.json
 calibration_log.json
 circle_log.json
 nn_dataset*.json
-nn_weights.json
+
+# Archive
+archive/

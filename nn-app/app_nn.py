@@ -10,15 +10,15 @@ Run:  py -3.12 app.py        (after: pip install -r requirements.txt
 
 import ctypes
 import json
+import sys as _sys
 import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-# This copy lives in nn-app/ but imports the shared modules
-# (correction, xinput_reader, virtual_pad) from the parent project.
-import sys as _sys
-_sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+_APP_DIR = str(Path(__file__).resolve().parent)
+if _APP_DIR not in _sys.path:
+    _sys.path.insert(0, _APP_DIR)
 
 from correction import (
     AdaptiveAxisCorrection,

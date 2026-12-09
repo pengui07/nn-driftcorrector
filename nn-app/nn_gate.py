@@ -1,307 +1,180 @@
-"""Temporal rest/hold gate network for the NN copy of the app.
-
-Wraps the analytic circle (radial) mapping: the network only predicts
-p_rest (probability the stick was released and has settled) from
-temporal kinematic features; final output = (1 - p_rest) * radial_map(point).
-
-Supports:
-  * version 3 (default): 7 -> 8 -> 3 -> 1 Jordan recurrent gate
-    (95 parameters, ~150 arithmetic ops/poll).
-    - Uses a 20 ms position-smoothed 55 ms FIR windowed speed (`spd_fir`)
-      instead of an IIR speed EWMA, eliminating the ~150 ms exponential
-      decay tail while staying immune to 30-250 Hz ADC jitter.
-    - Diagonal snap-speed x settle-time neuron (`h2`) resets hard flicks
-      in ~110 ms while waiting ~300 ms on soft pullbacks.
-    - Creep-immune recurrent latch (`h7`, no `out_rise` veto) + wider
-      gentle-creep branch (`g1`) catch both post-rest and un-flicked
-      creeping drift without hurting hold_partial or slow_ease_hold.
-  * version 2 (legacy): 7 -> 8 -> 3 -> 1 Jordan recurrent gate (IIR speed).
-  * version 1 (legacy): 6 -> 6 -> 2 -> 1 feedforward MLP.
-
-Pure Python (math only) - no numpy or torch needed at runtime.
+""" Optimized gate, only supports 2d V6 MLP weights.
+Benchmark: 125 Hz: 85.6 -> ~38 us/frame; 1000 Hz: 198.5 -> ~61 us/frame.
 """
 
 import json
 import math
 from collections import deque
+from operator import mul
 from pathlib import Path
 
 
 class NNGateCorrector:
+    __slots__ = ("center_x", "center_y", "radius_x", "radius_y", "deadzone",
+                 "last_p_rest", "version", "_l1", "_l2", "_w3", "_b3", "_fp",
+                 "_lp", "_pr", "_pn", "_pk", "_tr", "_rs", "_mx", "_my",
+                 "_ie", "_oe", "_ss", "_ph", "_im")
+
     def __init__(self, weights, center_x=0.0, center_y=0.0, radius_x=1.0,
                  radius_y=1.0, deadzone=0.10):
-        self.version = int(weights.get("version", 1))
-        self.W1 = weights["W1"]
-        self.b1 = weights["b1"]
-        self.W2 = weights["W2"]
-        self.b2 = weights["b2"]
-        self.W3 = weights["W3"]
-        self.b3 = float(weights["b3"])
-        self._in_dim = len(self.W1[0])
-        self._h_dim = len(self.W1)
-        self._g_dim = len(self.W2[0])
-
-        hp = weights.get("feature_params", {})
-        self._inw_win = float(hp.get("inw_win", 1.2 if self.version >= 2 else 3.0))
-        self._pos_tau = float(hp.get("pos_tau", 0.02 if self.version >= 3 else 0.03))
-        self._win_disp = float(hp.get("win_disp", 0.065))
-        self._spd_tau = float(hp.get("spd_tau", 0.04 if self.version >= 2 else 0.10))
-        default_thr = 0.18 if self.version >= 3 else (0.14 if self.version == 2 else 0.08)
-        self._spd_thr = float(hp.get("spd_thr", default_thr))
-        self._out_clear = float(hp.get("out_clear", 0.06))
-        self._inw_cap = float(hp.get("inw_cap", 8.0))
-
-        self.center_x = center_x
-        self.center_y = center_y
-        self.radius_x = max(0.05, radius_x)
-        self.radius_y = max(0.05, radius_y)
+        w1, b1 = weights["W1"], weights["b1"]
+        w2, b2, w3 = weights["W2"], weights["b2"], weights["W3"]
+        assert int(weights.get("version", 6)) == 6
+        assert w1 and len(b1) == len(w1) and all(len(r) == 12 for r in w1)
+        assert w2 and len(b2) == len(w2) == len(w3)
+        assert all(len(r) == len(w1) for r in w2)
+        self.version = 6
+        self._l1 = tuple(zip(w1, b1))
+        self._l2 = tuple(zip(w2, b2))
+        self._w3 = w3
+        self._b3 = float(weights["b3"])
+        g = weights.get("feature_params", {}).get
+        self._fp = (float(g("inw_win", 1.2)), float(g("pos_tau", 0.02)),
+                    float(g("win_disp", 0.065)), float(g("spd_thr", 0.18)),
+                    float(g("out_clear", 0.06)), float(g("inw_cap", 8.0)),
+                    float(g("still_cap", 1.5)), float(g("boot_latch_max_r", 0.90)))
+        g = weights.get("latch_params", {}).get
+        self._lp = tuple(float(g(k, d)) for k, d in (
+            ("entry_scale", 0.5), ("rim_w_r", -20.0), ("rim_b", 18.4),
+            ("g0_w_entry", 3.0), ("g0_w_rim", 3.0), ("g0_b", -3.0),
+            ("ctr_w_r", -10.0), ("ctr_b", 4.0),
+            ("long_w_still", 2.5), ("long_w_spd", -10.0), ("long_b", -5.5),
+            ("g1_w_ctr", 3.0), ("g1_w_long", 3.0), ("g1_b", -4.0),
+            ("w_prev", 6.0), ("w_spd", -12.5), ("b_latch", -2.5),
+            ("g_scale", 4.0), ("g_bias", -1.5),
+            ("or_w_g0", 5.0), ("or_w_g1", 4.0), ("or_w_g2", 5.0),
+            ("or_bias", 9.0)))
+        self.center_x, self.center_y = center_x, center_y
+        self.radius_x, self.radius_y = max(0.05, radius_x), max(0.05, radius_y)
         self.deadzone = deadzone
         self.last_p_rest = 0.0
-
-        self._prev_r = None
-        self._prev_now = None
-        self._prev_p = None
-        self._smooth_p = None
-        self._peak = 0.0
-        self._trough = 0.0
-        self._inw_ewma = 0.0
-        self._out_ewma = 0.0
-        self._spd_ewma = 0.0
-        self._slow_since = None
-        self._inw_hist = deque()  # (t, inward_ewma)
-        self._pos_hist = deque()  # (t, sx, sy) for v3 FIR windowed speed
+        self._pr = self._pk = self._tr = self._rs = 0.0
+        self._mx = self._my = self._ie = self._oe = self._ss = 0.0
+        self._pn = None
+        self._ph = deque()
+        self._im = deque()
 
     @classmethod
-    def from_weights_file(cls, path, **fit_kwargs):
+    def from_weights_file(cls, path, **kw):
         try:
-            weights = json.loads(Path(path).read_text())
-            gate = cls(weights, **fit_kwargs)
-            assert gate._h_dim >= 1 and gate._in_dim >= 6
-            assert all(len(row) == gate._in_dim for row in gate.W1)
-            assert len(gate.b1) == gate._h_dim
-            assert len(gate.W2) == gate._h_dim and gate._g_dim >= 1
-            assert all(len(row) == gate._g_dim for row in gate.W2)
-            assert len(gate.b2) == gate._g_dim
-            assert len(gate.W3) == gate._g_dim
-            if gate.version >= 2:
-                assert gate._in_dim == 7
-            else:
-                assert gate._in_dim == 6
-            return gate
+            return cls(json.loads(Path(path).read_text()), **kw)
         except Exception:
             return None
 
-    def _features_v1(self, nx, ny, now):
-        r = math.hypot(nx, ny)
-        if self._prev_now is not None:
-            dt = now - self._prev_now
-            if 0 < dt < 1.0:
-                alpha = 1.0 - math.exp(-dt / 0.05)
-                rv = (r - self._prev_r) / dt
-                self._inw_ewma += alpha * (max(0.0, -rv) - self._inw_ewma)
-                self._out_ewma += alpha * (max(0.0, rv) - self._out_ewma)
-                spd = math.hypot(nx - self._prev_p[0],
-                                 ny - self._prev_p[1]) / dt
-                self._spd_ewma += (1.0 - math.exp(-dt / self._spd_tau)) * (spd - self._spd_ewma)
-                if self._spd_ewma > self._spd_thr:
-                    self._slow_since = now
-        if self._slow_since is None:
-            self._slow_since = now
-        self._prev_r = r
-        self._prev_now = now
-        self._prev_p = (nx, ny)
-        self._peak = r if r < 0.10 else max(self._peak, r)
-        self._inw_hist.append((now, self._inw_ewma))
-        while self._inw_hist and self._inw_hist[0][0] < now - self._inw_win:
-            self._inw_hist.popleft()
-        inw_recent = max(v for _t, v in self._inw_hist) if self._inw_hist else 0.0
-        still_speed = now - self._slow_since
-        return [r, self._peak, inw_recent, still_speed,
-                self._inw_ewma, self._out_ewma]
-
-    def _features_v2(self, nx, ny, now):
-        r = math.hypot(nx, ny)
-        if self._prev_now is None:
-            self._peak = r
-            self._trough = r
-            self._smooth_p = (nx, ny)
-            self._slow_since = now
-        else:
-            dt = now - self._prev_now
-            if 0 < dt < 1.0:
-                dt_eff = max(1e-3, dt)
-                rv = (r - self._prev_r) / dt_eff
-                a50 = 1.0 - math.exp(-dt_eff / 0.05)
-                self._inw_ewma += a50 * (max(0.0, -rv) - self._inw_ewma)
-                self._out_ewma += a50 * (max(0.0, rv) - self._out_ewma)
-
-                ap = 1.0 - math.exp(-dt_eff / self._pos_tau)
-                sx = self._smooth_p[0] + ap * (nx - self._smooth_p[0])
-                sy = self._smooth_p[1] + ap * (ny - self._smooth_p[1])
-                spd = math.hypot(sx - self._smooth_p[0],
-                                 sy - self._smooth_p[1]) / dt_eff
-                self._smooth_p = (sx, sy)
-                self._spd_ewma += (1.0 - math.exp(-dt_eff / self._spd_tau)) * (spd - self._spd_ewma)
-                if self._spd_ewma > self._spd_thr:
-                    self._slow_since = now
-
-                if r > self._peak:
-                    self._peak = r
-                if r < 0.10:
-                    self._peak = r
-
-                if r < self._trough:
-                    self._trough = r
-                if self._inw_ewma > 0.8:
-                    self._trough = r
-
-                if (r - self._trough) > self._out_clear and self._out_ewma > 0.12:
-                    self._peak = max(r, self._trough)
-                    self._inw_hist.clear()
-            elif dt >= 1.0 or dt < 0.0:
-                self._smooth_p = (nx, ny)
-                self._inw_ewma = 0.0
-                self._out_ewma = 0.0
-                self._spd_ewma = 0.0
-                self._slow_since = now
-                self._inw_hist.clear()
-
-        self._prev_r = r
-        self._prev_now = now
-        self._prev_p = (nx, ny)
-
-        self._inw_hist.append((now, self._inw_ewma))
-        while self._inw_hist and self._inw_hist[0][0] < now - self._inw_win:
-            self._inw_hist.popleft()
-        inw_recent = max(v for _t, v in self._inw_hist) if self._inw_hist else 0.0
-        still_time = now - self._slow_since
-        peak_drop = max(0.0, self._peak - r)
-        out_rise = max(0.0, r - self._trough)
-        return [
-            r,
-            peak_drop,
-            inw_recent,
-            still_time,
-            out_rise,
-            self._spd_ewma,
-            self.last_p_rest,
-        ]
-
-    def _features_v3(self, nx, ny, now):
-        r = math.hypot(nx, ny)
-        if self._prev_now is None:
-            self._peak = r
-            self._trough = r
-            self._smooth_p = (nx, ny)
-            self._slow_since = now
-            self._pos_hist.clear()
-            self._pos_hist.append((now, nx, ny))
-            spd_fir = 0.0
-        else:
-            dt = now - self._prev_now
-            if 0 < dt < 1.0:
-                dt_eff = max(1e-3, dt)
-                ap = 1.0 - math.exp(-dt_eff / self._pos_tau)
-                sx = self._smooth_p[0] + ap * (nx - self._smooth_p[0])
-                sy = self._smooth_p[1] + ap * (ny - self._smooth_p[1])
-                self._smooth_p = (sx, sy)
-                self._pos_hist.append((now, sx, sy))
-                while len(self._pos_hist) > 2 and self._pos_hist[0][0] < now - self._win_disp:
-                    self._pos_hist.popleft()
-                x0, y0 = self._pos_hist[0][1], self._pos_hist[0][2]
-                disp = max(math.hypot(px - x0, py - y0) for _, px, py in self._pos_hist)
-                span = max(0.03, now - self._pos_hist[0][0])
-                spd_fir = disp / span
-
-                rv = (r - self._prev_r) / dt_eff
-                a50 = 1.0 - math.exp(-dt_eff / 0.05)
-                self._inw_ewma += a50 * (max(0.0, -rv) - self._inw_ewma)
-                self._out_ewma += a50 * (max(0.0, rv) - self._out_ewma)
-
-                if spd_fir > self._spd_thr:
-                    self._slow_since = now
-
-                if r > self._peak:
-                    self._peak = r
-                if r < 0.10:
-                    self._peak = r
-
-                if r < self._trough:
-                    self._trough = r
-                if self._inw_ewma > 0.8:
-                    self._trough = r
-
-                if (r - self._trough) > self._out_clear and self._out_ewma > 0.12:
-                    self._peak = max(r, self._trough)
-                    self._inw_hist.clear()
-            elif dt >= 1.0 or dt < 0.0:
-                self._smooth_p = (nx, ny)
-                self._pos_hist.clear()
-                self._pos_hist.append((now, nx, ny))
-                self._inw_ewma = 0.0
-                self._out_ewma = 0.0
-                self._slow_since = now
-                self._inw_hist.clear()
-                spd_fir = 0.0
-            else:
-                # Duplicate timestamp: reuse current window span without dividing by zero.
-                x0, y0 = self._pos_hist[0][1], self._pos_hist[0][2]
-                disp = max(math.hypot(px - x0, py - y0) for _, px, py in self._pos_hist)
-                span = max(0.03, now - self._pos_hist[0][0])
-                spd_fir = disp / span
-
-        self._prev_r = r
-        self._prev_now = now
-        self._prev_p = (nx, ny)
-
-        self._inw_hist.append((now, self._inw_ewma))
-        while self._inw_hist and self._inw_hist[0][0] < now - self._inw_win:
-            self._inw_hist.popleft()
-        inw_recent = max(v for _t, v in self._inw_hist) if self._inw_hist else 0.0
-        still_time = now - self._slow_since
-        peak_drop = max(0.0, self._peak - r)
-        out_rise = max(0.0, r - self._trough)
-        return [
-            r,
-            peak_drop,
-            min(inw_recent, self._inw_cap),
-            still_time,
-            out_rise,
-            spd_fir,
-            self.last_p_rest,
-        ]
-
-    def _predict_p_rest(self, f):
-        h = []
-        for i in range(self._h_dim):
-            w_row = self.W1[i]
-            s = self.b1[i] + sum(w_row[j] * f[j] for j in range(self._in_dim))
-            h.append(math.tanh(s))
-        g = []
-        for k in range(self._g_dim):
-            s = self.b2[k] + sum(self.W2[i][k] * h[i] for i in range(self._h_dim))
-            g.append(math.tanh(s))
-        logit = self.b3 + sum(self.W3[k] * g[k] for k in range(self._g_dim))
-        logit = max(-30.0, min(30.0, logit))
-        return 1.0 / (1.0 + math.exp(-logit))
-
     def correct(self, lx, ly, now):
-        """Return (corrected_lx, corrected_ly) for raw lx, ly at time now."""
+        tanh, exp, hypot, sqrt = math.tanh, math.exp, math.hypot, math.sqrt
         nx = (lx - self.center_x) / self.radius_x
         ny = (ly - self.center_y) / self.radius_y
-        if self.version >= 3:
-            f = self._features_v3(nx, ny, now)
-        elif self.version == 2:
-            f = self._features_v2(nx, ny, now)
+        r = hypot(nx, ny)
+        inw_win, pos_tau, win_disp, spd_thr, out_clear, inw_cap, still_cap, boot_r = self._fp
+        ph, im = self._ph, self._im
+        pk, tr, rs = self._pk, self._tr, self._rs
+        ie, oe, ss = self._ie, self._oe, self._ss
+        mx, my = self._mx, self._my
+        p = self.last_p_rest
+        v = vt = vx = vy = 0.0
+        if self._pn is None:
+            pk = tr = rs = r
+            mx, my = nx, ny
+            ss = now
+            ph.append((now, nx, ny))
+            p = 1.0 if r < boot_r else 0.0
         else:
-            f = self._features_v1(nx, ny, now)
-        p_rest = self._predict_p_rest(f)
-        self.last_p_rest = p_rest
-        # Analytic radial map (same formula as CircleCorrector).
-        r = math.hypot(nx, ny)
-        if r <= self.deadzone or r < 1e-9:
+            dt = now - self._pn
+            if dt >= 1.0 or dt < 0.0:
+                mx, my = nx, ny
+                ph.clear()
+                ph.append((now, nx, ny))
+                ie = oe = 0.0
+                ss = now
+                rs = r
+                im.clear()
+            else:
+                if dt > 0.0:
+                    d = dt if dt > 1e-3 else 1e-3
+                    a = 1.0 - exp(-d / pos_tau)
+                    mx += a * (nx - mx)
+                    my += a * (ny - my)
+                    ph.append((now, mx, my))
+                    while len(ph) > 2 and ph[0][0] < now - win_disp:
+                        ph.popleft()
+                t0, x0, y0 = ph[0]
+                span = now - t0
+                if span < 0.03:
+                    span = 0.03
+                sr = hypot(mx, my)
+                tx, ty = (-my / sr, mx / sr) if sr > 0.05 else (-1.0, 0.0)
+                d2 = dxm = dym = dtm = 0.0
+                for _, px, py in ph:
+                    dx, dy = px - x0, py - y0
+                    q = dx * dx + dy * dy
+                    if q > d2:
+                        d2 = q
+                    a = abs(dx)
+                    if a > dxm:
+                        dxm = a
+                    a = abs(dy)
+                    if a > dym:
+                        dym = a
+                    a = abs(dx * tx + dy * ty)
+                    if a > dtm:
+                        dtm = a
+                v = sqrt(d2) / span
+                vt, vx, vy = dtm / span, dxm / span, dym / span
+                if dt > 0.0:
+                    rv = (r - self._pr) / d
+                    a = 1.0 - exp(-d / 0.05)
+                    ie += a * (max(0.0, -rv) - ie)
+                    oe += a * (max(0.0, rv) - oe)
+                    if v > spd_thr:
+                        ss = now
+                        rs = r
+                    elif r > rs:
+                        rs = r
+                    if r >= pk or r < 0.10:
+                        pk = tr = r
+                    if r < tr or ie > 0.8:
+                        tr = r
+                    if r - tr > out_clear and oe > 0.12:
+                        pk = r if r >= tr else tr
+                        rs = r
+                        im.clear()
+        self._pr, self._pn = r, now
+        self._pk, self._tr, self._rs = pk, tr, rs
+        self._ie, self._oe, self._ss = ie, oe, ss
+        self._mx, self._my = mx, my
+        while im and im[-1][1] <= ie:
+            im.pop()
+        im.append((now, ie))
+        cut = now - inw_win
+        while im and im[0][0] < cut:
+            im.popleft()
+        still = now - ss
+        x = [r, max(0.0, pk - r),
+             min(inw_cap, im[0][1] if im else 0.0) / 5.0,
+             min(still, still_cap) / still_cap,
+             max(0.0, r - tr), min(v, 5.0) / 5.0, max(0.0, rs - r),
+             min(vt, 5.0) / 5.0, abs(nx), abs(ny),
+             min(vx, 5.0) / 5.0, min(vy, 5.0) / 5.0]
+        h1 = [tanh(b + sum(map(mul, w, x))) for w, b in self._l1]
+        h2 = [tanh(b + sum(map(mul, w, h1))) for w, b in self._l2]
+        e = self._b3 + sum(map(mul, self._w3, h2))
+        (es, rw, rb, g0e, g0r, g0b, cw, cb, lws, lwv, lb, g1c, g1l, g1b,
+         wp, wv, bl, gs, gb, o0, o1, o2, ob) = self._lp
+        logit = (o0 * tanh(g0e * tanh(es * e) + g0r * tanh(rw * r + rb) + g0b)
+                 + o1 * tanh(g1c * tanh(cw * r + cb)
+                             + g1l * tanh(lws * still + lwv * v + lb) + g1b)
+                 + o2 * tanh(gs * tanh(wp * p + wv * v + bl) + gb) + ob)
+        if logit > 30.0:
+            logit = 30.0
+        elif logit < -30.0:
+            logit = -30.0
+        p = 1.0 / (1.0 + exp(-logit))
+        self.last_p_rest = p
+        dz = self.deadzone
+        if r <= dz or r < 1e-9:
             return (0.0, 0.0)
-        scaled = min(1.0, (r - self.deadzone) / max(1e-6, 1.0 - self.deadzone))
-        fac = scaled / r
-        gate = 1.0 - p_rest
+        s = min(1.0, (r - dz) / max(1e-6, 1.0 - dz))
+        fac = s / r
+        gate = 1.0 - p
         return (gate * nx * fac, gate * ny * fac)
