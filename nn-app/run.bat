@@ -1,9 +1,9 @@
 @echo off
 cd /d "%~dp0"
-if not exist "..\.venv\Scripts\python.exe" (
-    echo First run: creating Python 3.12 virtual environment...
-    py -3.12 -m venv ..\.venv
-    ..\.venv\Scripts\python.exe -m pip install vgamepad
+where py >nul 2>&1
+if %errorlevel%==0 (
+    py -3 app_nn.py
+) else (
+    python app_nn.py
 )
-..\.venv\Scripts\python.exe app_nn.py
-pause
+if errorlevel 1 pause

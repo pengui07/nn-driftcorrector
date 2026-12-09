@@ -3,9 +3,9 @@
 Reads the physical Xbox pad (XInput), corrects the damaged left stick using
 an ellipse fit + pure-Python temporal NN rest gate (`nn_gate.py` +
 `nn_weights.json`), and forwards everything to a virtual Xbox 360 pad
-(ViGEmBus via vgamepad) so PC games see the corrected values.
+(ViGEmBus via ctypes) so PC games see the corrected values.
 
-Run:  ..\\.venv\\Scripts\\python.exe app_nn.py   (or double-click run_nn.bat)
+Run:  py -3 app_nn.py   (or double-click run.bat)
 """
 
 import ctypes
