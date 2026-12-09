@@ -9,5 +9,5 @@ __pycache__/
 config.json
 calibration_log.json
 circle_log.json
-nn_dataset.json
+nn_dataset*.json
 nn_weights.json
