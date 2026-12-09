@@ -1,0 +1,90 @@
+{
+  "kind": "temporal_rest_gate_jordan_rnn",
+  "version": 2,
+  "features": [
+    "r",
+    "peak_drop",
+    "inward_recent_max_1p2s",
+    "still_time",
+    "out_rise",
+    "spd_fast",
+    "prev_p_rest"
+  ],
+  "feature_params": {
+    "inw_win": 1.2,
+    "pos_tau": 0.03,
+    "spd_tau": 0.04,
+    "spd_thr": 0.14,
+    "out_clear": 0.06
+  },
+  "feature_spec": {
+    "normalisation": "nx=(lx-cx)/rx, ny=(ly-cy)/ry using config circle fit",
+    "peak_drop": "max(0, peak_r - r); peak resets when r<0.10 or outward excursion > out_clear",
+    "inward_recent_max_1p2s": "max inward-speed EWMA (tau 0.05 s) over trailing 1.2 s; cleared on outward excursion",
+    "still_time": "seconds since 30 ms position-smoothed 2D-speed EWMA (tau 0.04 s) exceeded 0.14/s",
+    "out_rise": "max(0, r - trough_r); trough updates during inward snaps (inward_ewma > 0.8/s)",
+    "spd_fast": "30 ms position-smoothed 2D-speed EWMA (tau 0.04 s)",
+    "prev_p_rest": "recurrent network output from previous poll (0.0 at init)"
+  },
+  "neuron_roles": {
+    "h0": "peak_drop > 0.10 (rebounded inward from peak)",
+    "h1": "inward_recent_max_1p2s > 1.25/s (fast inward snap)",
+    "h2": "still_time > 0.28 s and low spd_fast (settled after release)",
+    "h3": "r < 0.90 (not pinned at rim)",
+    "h4": "out_rise < 0.04 (did not push outward from trough)",
+    "h5": "r < 0.35 (near center)",
+    "h6": "still_time > 2.50 s (long stillness)",
+    "h7": "prev_p_rest > ~0.42 and spd_fast < 0.16/s and out_rise low (recurrent rest latch)",
+    "g0": "flick-release entry: h0 & h1 & h2 & h3 & h4",
+    "g1": "gentle center-settle entry: h5 & h6",
+    "g2": "recurrent stay-resting latch: h7"
+  },
+  "W1": [
+    [0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 14.0, 0.0, -6.0, 0.0],
+    [-8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, -40.0, 0.0, 0.0],
+    [-10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, -20.0, -21.875, 6.0]
+  ],
+  "b1": [
+    -1.0,
+    -3.125,
+    -3.92,
+    7.2,
+    1.6,
+    3.5,
+    -6.25,
+    -2.5
+  ],
+  "W2": [
+    [3.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0],
+    [0.0, 3.0, 0.0],
+    [0.0, 3.0, 0.0],
+    [0.0, 0.0, 4.0]
+  ],
+  "b2": [
+    -11.5,
+    -4.5,
+    -1.5
+  ],
+  "W3": [
+    5.0,
+    4.0,
+    5.0
+  ],
+  "b3": 9.0,
+  "metrics_across_captures": {
+    "nn_dataset_v1_err_pct": 8.24,
+    "nn_dataset_v2_err_pct": 0.41,
+    "nn_dataset_err_pct": 0.0,
+    "pooled_steady_err_pct": 1.5,
+    "note": "Evaluated across v1 (31 Hz), v2 (31 Hz), and nn_dataset (125 Hz); beats analytic on all 3 captures"
+  }
+}
