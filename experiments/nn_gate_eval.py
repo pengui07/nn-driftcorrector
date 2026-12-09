@@ -6,8 +6,12 @@ Usage:
 Scores the exported gate weights via the actual runtime `NNGateCorrector`
 from `nn-app/nn_gate.py` (single source of truth) across all captured
 datasets (`nn_dataset_v1.json`, `nn_dataset_v2.json`, `nn_dataset.json`),
-steady segments + event-aligned labels, against the analytic
-CircleCorrector baseline.
+against the analytic CircleCorrector baseline.
+
+Reports both:
+  * physical-stop aligned error (`+50 ms` after physical stop) + hold-phase
+    false rests + median release-to-rest latency (ms)
+  * legacy `+250 ms` aligned error for comparison with earlier runs
 """
 
 import json
@@ -27,11 +31,14 @@ WEIGHTS_PATH = ROOT / "nn-app" / "nn_weights.json"
 cx, cy = cfg["circle_center_x"], cfg["circle_center_y"]
 rx, ry = cfg["circle_radius_x"], cfg["circle_radius_y"]
 dz = cfg.get("circle_deadzone", 0.10)
+HOLD_PHASES = {0, 1, 2, 3, 7, 8, 9}
+REL_PHASES = (4, 5, 6, 10)
 
 
-def aligned_labels(P, t, phase, label):
+def aligned_labels(P, t, phase, label, settle_delay=0.25):
     lab = label.copy()
-    for pi in (4, 5, 6, 10):
+    stop_times = {}
+    for pi in REL_PHASES:
         idx = np.where(phase == pi)[0]
         if not len(idx):
             continue
@@ -42,9 +49,19 @@ def aligned_labels(P, t, phase, label):
             window = P[(t >= t[j]) & (t < t[j] + 0.25)]
             if len(window) and np.max(np.hypot(window[:, 0] - settled[0],
                                                window[:, 1] - settled[1])) < 0.03:
-                lab[idx] = (t[idx] >= t[j] + 0.25).astype(int)
+                stop_times[pi] = float(t[j])
+                lab[idx] = (t[idx] >= t[j] + settle_delay).astype(int)
                 break
-    return lab
+    return lab, stop_times
+
+
+def median_reset_latency_ms(pred, t, phase, stop_times):
+    lats = []
+    for pi, ts in stop_times.items():
+        idx = np.where((phase == pi) & (t >= ts) & pred)[0]
+        if len(idx):
+            lats.append((float(t[idx[0]]) - ts) * 1000.0)
+    return float(np.median(lats)) if lats else float("nan")
 
 
 def evaluate(path, title):
@@ -54,7 +71,9 @@ def evaluate(path, title):
     raw = S[:, 1:3]
     P = np.column_stack([(raw[:, 0] - cx) / rx, (raw[:, 1] - cy) / ry])
     phase = S[:, 3].astype(int)
-    label = aligned_labels(P, t, phase, S[:, 4].astype(int))
+    raw_lab = S[:, 4].astype(int)
+    lab25, stops = aligned_labels(P, t, phase, raw_lab, 0.25)
+    lab05, _ = aligned_labels(P, t, phase, raw_lab, 0.05)
 
     gate = NNGateCorrector.from_weights_file(
         WEIGHTS_PATH, center_x=cx, center_y=cy,
@@ -74,37 +93,35 @@ def evaluate(path, title):
         an[i] = cc._rest
 
     steady = np.ones(len(S), dtype=bool)
-    for c in (np.where(np.diff(label) != 0)[0] + 1):
+    for c in (np.where(np.diff(lab25) != 0)[0] + 1):
         steady &= ~((t >= t[c]) & (t < t[c] + 0.3))
     for pi in range(len(data["phases"])):
         idx = np.where(phase == pi)[0]
         if len(idx):
             steady &= ~((phase == pi) & (t < t[idx[0]] + 1.0))
-    steady &= label >= 0  # exclude v2 transition samples (label -1)
+    steady &= lab25 >= 0
+    m_hold = steady & np.isin(phase, list(HOLD_PHASES))
 
     def line(pred, name):
         m = steady
-        err = float(np.mean(pred[m] != label[m].astype(bool)))
-        fr = int(np.sum(pred[m] & (label[m] == 0)))
-        mr = int(np.sum(~pred[m] & (label[m] == 1)))
-        print(f"  {name:28s} err={err*100:5.2f}% false-rest={fr:4d} missed-rest={mr:4d} (n={int(m.sum())})")
-        return err, fr, mr, int(m.sum())
+        e05 = float(np.mean(pred[m] != lab05[m].astype(bool)))
+        e25 = float(np.mean(pred[m] != lab25[m].astype(bool)))
+        hfr = int(np.sum(pred[m_hold]))
+        mr05 = int(np.sum(~pred[m] & (lab05[m] == 1)))
+        lat = median_reset_latency_ms(pred, t, phase, stops)
+        print(f"  {name:24s} e05={e05*100:5.2f}% holdFR={hfr:3d} mr05={mr05:3d} "
+              f"med_reset={lat:4.0f}ms | legacy_e25={e25*100:5.2f}%")
+        return (int(np.sum(pred[m] != lab05[m].astype(bool))),
+                hfr, mr05, int(m.sum()), lat)
 
     print(f"\n{title} ({path.name}, {len(S)} samples, captured {data.get('when')})")
     nn_res = line(p > 0.5, f"NN gate v{gate.version}")
     an_res = line(an, "analytic (current app)")
-    for pi, ph in enumerate(data["phases"]):
-        mm = steady & (phase == pi)
-        if mm.any():
-            e = float(np.mean((p[mm] > 0.5) != label[mm].astype(bool)))
-            if e > 0:
-                fr = int(np.sum((p[mm] > 0.5) & (label[mm] == 0)))
-                mr = int(np.sum((p[mm] <= 0.5) & (label[mm] == 1)))
-                print(f"    {ph['key']:16s} NN err={e*100:5.1f}% (fr={fr}, mr={mr}, n={int(mm.sum())})")
     return nn_res, an_res
 
 
-totals = {"nn_err": 0, "an_err": 0, "nn_fr": 0, "an_fr": 0, "nn_mr": 0, "an_mr": 0, "n": 0}
+totals = {"nn_err": 0, "an_err": 0, "nn_hfr": 0, "an_hfr": 0,
+          "nn_mr": 0, "an_mr": 0, "n": 0, "nn_lats": [], "an_lats": []}
 for fname, title in (
     ("nn_dataset_v1.json", "capture 1 (31 Hz)"),
     ("nn_dataset_v2.json", "capture 2 (31 Hz)"),
@@ -113,17 +130,21 @@ for fname, title in (
     path = ROOT / fname
     if path.exists():
         nn_r, an_r = evaluate(path, title)
-        totals["nn_err"] += nn_r[1] + nn_r[2]
-        totals["an_err"] += an_r[1] + an_r[2]
-        totals["nn_fr"] += nn_r[1]
-        totals["an_fr"] += an_r[1]
+        totals["nn_err"] += nn_r[0]
+        totals["an_err"] += an_r[0]
+        totals["nn_hfr"] += nn_r[1]
+        totals["an_hfr"] += an_r[1]
         totals["nn_mr"] += nn_r[2]
         totals["an_mr"] += an_r[2]
         totals["n"] += nn_r[3]
+        totals["nn_lats"].append(nn_r[4])
+        totals["an_lats"].append(an_r[4])
 
 if totals["n"] > 0:
-    print(f"\nPooled across all captures (n={totals['n']} steady samples):")
-    print(f"  {'NN gate':28s} err={totals['nn_err']/totals['n']*100:5.2f}% "
-          f"false-rest={totals['nn_fr']:4d} missed-rest={totals['nn_mr']:4d}")
-    print(f"  {'analytic (current app)':28s} err={totals['an_err']/totals['n']*100:5.2f}% "
-          f"false-rest={totals['an_fr']:4d} missed-rest={totals['an_mr']:4d}")
+    print(f"\nPooled across all captures (n={totals['n']} steady samples, physical-stop +50 ms):")
+    print(f"  {'NN gate':24s} e05={totals['nn_err']/totals['n']*100:5.2f}% "
+          f"holdFR={totals['nn_hfr']:3d} mr05={totals['nn_mr']:3d} "
+          f"med_reset={float(np.nanmedian(totals['nn_lats'])):4.0f}ms")
+    print(f"  {'analytic (current app)':24s} e05={totals['an_err']/totals['n']*100:5.2f}% "
+          f"holdFR={totals['an_hfr']:3d} mr05={totals['an_mr']:3d} "
+          f"med_reset={float(np.nanmedian(totals['an_lats'])):4.0f}ms")

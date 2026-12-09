@@ -7,18 +7,21 @@ release-signature logic. The analytic radial mapping is unchanged;
 the network only gates its output to zero when it believes the stick
 was released and has settled.
 
-- Weights: `nn_weights.json` (version 2) — direct-written 7 → 8 → 3 → 1
+- Weights: `nn_weights.json` (version 3) — direct-written 7 → 8 → 3 → 1
   Jordan recurrent gate (95 parameters) validated across all three
   captures (`nn_dataset_v1.json`, `nn_dataset_v2.json`,
   `nn_dataset.json`) via `../experiments/nn_gate_eval.py`:
-  - `nn_dataset_v1.json` (31 Hz): 8.24% vs analytic 9.05%
-  - `nn_dataset_v2.json` (31 Hz): 0.41% (4 false / 0 missed) vs analytic 2.95%
-  - `nn_dataset.json` (125 Hz): 0.00% (0 false / 0 missed) vs analytic 0.32%
-  - Pooled steady error: 1.50% vs analytic 2.30%
-- Recurrent feedback (`prev_p_rest`) lets a 3rd neural latch branch hold
-  rest indefinitely (fixing the 3-second unlatch on stuck offsets) while
-  a short 1.2 s inward window + outward-rise veto reject partial holds
-  and slow eases.
+  - **Fast reset (~110 ms on hard flicks, ~240 ms on moderate flicks):**
+    20 ms position-smoothed 55 ms FIR windowed speed eliminates the old
+    ~150 ms IIR decay tail, and a diagonal snap-speed × settle-time
+    neuron (`h2`) resets hard snaps rapidly while staying cautious on
+    soft pullbacks.
+  - **Creeping-drift immunity:** the recurrent rest latch (`h7`) no
+    longer unlatches on slow outward pot creep (`out_rise` removed from
+    `h7`), and the gentle-settle branch (`g1`) captures slow un-flicked
+    creep up to `r ≈ 0.37` after 2.2 s.
+  - **Fast wake-up (~10–20 ms)** on outward or tangential re-grab, and
+    **0 hold-phase false rests** on the 125 Hz capture (`nn_dataset.json`).
 - If `nn_weights.json` is missing/unreadable, this mode falls back
   to the analytic circle corrector automatically.
 - Runtime: pure-Python inference (`nn_gate.py`, ~150 arithmetic
@@ -37,7 +40,7 @@ cd nn-app
 
 Then select the **Circle + NN gate** radio, Start correction, and
 watch `p_rest` in the readout: near 0 while holding/moving, rising
-toward 1 about 0.3–0.45 s after you flick and let go, and dropping back
-to 0 within ~20 ms when you re-grab.
+toward 1 in ~0.10–0.25 s after you flick and let go, and dropping back
+to 0 within ~15 ms when you re-grab.
 
 Tests: `..\.venv\Scripts\python.exe test_nn_gate.py`
