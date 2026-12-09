@@ -140,6 +140,7 @@ for pi in range(len(phases)):
     idx = np.where(phase == pi)[0]
     if len(idx):
         steady &= ~((phase == pi) & (t < t[idx[0]] + 1.0))
+steady &= label_ev >= 0  # exclude v2 transition samples (label -1)
 
 def metrics(pred_rest):
     m = steady

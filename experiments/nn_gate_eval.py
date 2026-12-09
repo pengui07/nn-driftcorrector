@@ -100,6 +100,7 @@ def evaluate(path, title):
         idx = np.where(phase == pi)[0]
         if len(idx):
             steady &= ~((phase == pi) & (t < t[idx[0]] + 1.0))
+    steady &= label >= 0  # exclude v2 transition samples (label -1)
 
     def line(pred, name):
         m = steady

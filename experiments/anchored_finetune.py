@@ -85,6 +85,8 @@ def load_dataset(path):
     grace = np.ones(len(S), dtype=bool)
     for c in (np.where(np.diff(lab) != 0)[0] + 1):
         grace &= ~((t >= t[c]) & (t < t[c] + 0.3))
+    steady &= lab >= 0  # exclude v2 transition samples (label -1)
+    grace &= lab >= 0
     return F, lab, steady, grace
 
 
