@@ -1,0 +1,5 @@
+# Reading the physical pad uses Windows XInput directly (stdlib ctypes),
+# so the only third-party package needed is vgamepad, for the virtual pad.
+# vgamepad additionally needs the free ViGEmBus kernel driver installed:
+#   https://github.com/ViGEm/ViGEmBus  (latest release .msi, as Administrator)
+vgamepad>=0.1.0
